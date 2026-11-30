@@ -1,6 +1,6 @@
 # Referenz: `.env`
 
-`.env` entsteht als Kopie von `.env.example` (im Release: `env.example`). Pflicht sind drei Secrets; alles Weitere richtet der Einrichtungsassistent ein (System → Einrichtung). Fehlt ein Pflichtwert, startet die App trotzdem und nennt ihn im Log und im Assistenten. Nach Änderungen: `docker compose up -d`.
+`.env` entsteht als Kopie von `.env.example` (im Release: `env.example`). Pflicht sind zwei Secrets; alles Weitere richtet der Einrichtungsassistent ein (System → Einrichtung). Fehlt ein Pflichtwert, startet die App trotzdem und nennt ihn im Log und im Assistenten. Nach Änderungen: `docker compose up -d`.
 
 ## Pflicht: Secrets
 
@@ -8,7 +8,6 @@
 | --- | --- | --- |
 | `HC_SECRET_KEY` | Django-Secret von Healthchecks (signiert u. a. die API-Keys) | `openssl rand -hex 32` |
 | `BESZEL_ADMIN_PASSWORD` | Superuser, den Beszel beim ersten Start anlegt; nur die App nutzt ihn | `openssl rand -hex 24` |
-| `VAPID_PRIVATE_KEY` | Schlüssel für Web Push | `docker compose run --rm --no-deps status python -m app.push genkey` |
 
 ## Grundeinstellungen
 
@@ -48,6 +47,7 @@
 | `LANGUAGE` | Sprache der Meldungen (`de` oder `en`, Standard `de`), solange sie nicht in der App umgestellt wurde |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_TLS`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | Mail für QuietBoard und Healthchecks. Optional: für QuietBoard geht es auch in der Oberfläche (System → Benachrichtigungen); steht `SMTP_HOST` hier, gilt `.env` |
 | `VAPID_SUBJECT` | Kontakt für Push-Dienste (`mailto:…`) |
+| `VAPID_PRIVATE_KEY` | Schlüssel für Web Push. Leer lassen: Die App erzeugt ihn beim ersten Start selbst und legt ihn bei ihren Daten ab (`/data/vapid.key`). Nur setzen, um einen vorhandenen zu übernehmen – ein anderer Schlüssel macht bestehende Push-Abos ungültig (dann auf jedem Gerät Push neu einschalten). Erzeugen: `docker compose run --rm --no-deps status python -m app.push genkey` |
 | `BESZEL_ALERT_DOWN_MIN` | Minuten bis zum Offline-Alarm neuer Hosts (Standard 5) |
 | `POLL_SECONDS` | Abrufintervall der Motoren (Standard 60) |
 | `PBS_TARGETS` | Proxmox-Backup-Server: `name\|url\|tokenid\|secret[\|prüfung]`, mehrere mit `;`. Prüfung des Zertifikats (empfohlen): SHA-256-Fingerprint aus dem PBS-Dashboard („Fingerprint anzeigen“), `ca:/pfad/ca.pem` oder `verify` (öffentliche CA). Ohne Angabe wird das Zertifikat nicht geprüft (Warnung im Log; ab v0.7 voraussichtlich standardmäßig an) |

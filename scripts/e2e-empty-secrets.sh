@@ -23,12 +23,12 @@ printf 'STATUS_IMAGE=%s\nSTATUS_PORT=28288\nHC_PORT=28200\nBESZEL_PORT=28290\nBI
 "${C[@]}" up -d --quiet-pull >/dev/null 2>&1 || fail "up"
 for _ in $(seq 1 60); do curl -fs -o /dev/null $S/healthz && break; sleep 2; done
 n=$(curl -fsS $S/api/auth/state | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["problems"]))')
-if [ "$n" = 3 ]; then ok "Seite für das erste Konto nennt 3 fehlende Secrets"; else fail "problems=$n"; fi
+if [ "$n" = 2 ]; then ok "Seite für das erste Konto nennt 2 fehlende Secrets (Push-Schlüssel erzeugt die App)"; else fail "problems=$n"; fi
 code=$("${C[@]}" logs status 2>&1 | grep -o 'Einrichtungscode: [A-Z0-9]\{4\}-[A-Z0-9]\{4\}' | tail -1 | cut -d' ' -f2)
 curl -fsS -o /dev/null -c "$JAR" -H 'Content-Type: application/json' -d '{"code":"'"$code"'","email":"admin@example.org","password":"'"$PW"'"}' $S/api/auth/setup || fail "Konto angelegt"
 ok "Konto angelegt"
 lines=$(curl -fsS -b "$JAR" $S/api/setup | python3 -c 'import json,sys; s={x["id"]: x for x in json.load(sys.stdin)["steps"]}; print("\n".join(p["line"] for p in s["basics"]["problems"] if p.get("line")))')
-if [ "$(echo "$lines" | wc -l | tr -d ' ')" = 3 ]; then ok "Assistent zeigt 3 fertige Zeilen"; else fail "Zeilen: $lines"; fi
+if [ "$(echo "$lines" | wc -l | tr -d ' ')" = 2 ]; then ok "Assistent zeigt 2 fertige Zeilen"; else fail "Zeilen: $lines"; fi
 # wie ein Nutzer: leere Einträge in .env durch die Zeilen ersetzen
 while IFS= read -r l; do k=${l%%=*}; grep -v "^$k=$" "$W/.env" > "$W/.env.tmp"; echo "$l" >> "$W/.env.tmp"; mv "$W/.env.tmp" "$W/.env"; done <<< "$lines"
 "${C[@]}" up -d >/dev/null 2>&1 || fail "up nach dem Eintragen"

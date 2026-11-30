@@ -91,7 +91,6 @@ SMTP_FROM_ENV = bool(SMTP["host"])  # steht SMTP_HOST in .env, gilt .env – die
 DEMO = E("DEMO", "0").lower() in ("1", "true", "yes")  # Beispieldaten statt Motoren
 SITE_NAME = E("SITE_NAME", "Homelab")
 
-VAPID = push.Vapid(E("VAPID_PRIVATE_KEY"), E("VAPID_SUBJECT", "mailto:admin@example.org")) if E("VAPID_PRIVATE_KEY") else None
 PUSH_PRIOS = ("kritisch", "normal")
 # Adresse der Oberfläche für Links in Signal/Mail (optional; Push öffnet die App ohnehin)
 PUBLIC_URL = (E("PUBLIC_URL", "") or E("PUBLIC_ORIGINS", "").split(",")[0]).strip().rstrip("/")
@@ -104,6 +103,26 @@ NO_KEEPALIVE = httpx.Limits(max_keepalive_connections=0)
 # ---------------------------------------------------------------- Persistenz
 DATA.mkdir(parents=True, exist_ok=True)
 STORE = auth.Store(DATA / "quietboard.db")  # Konten, Sitzungen, Einstellungen
+
+
+def load_vapid() -> push.Vapid | None:
+    """Schlüssel für Web Push: VAPID_PRIVATE_KEY aus .env, sonst /data/vapid.key (beim ersten Start erzeugt)."""
+    key, source = E("VAPID_PRIVATE_KEY"), "VAPID_PRIVATE_KEY in .env"
+    if not key:
+        source = str(DATA / push.KEY_FILE)
+        try:
+            key = push.stored_key(DATA / push.KEY_FILE)
+        except OSError as exc:
+            log.error("Push aus: %s lässt sich nicht anlegen (%s)", source, exc)
+            return None
+    try:
+        return push.Vapid(key, E("VAPID_SUBJECT", "mailto:admin@example.org"))
+    except ValueError:
+        log.error("Push aus: Schlüssel ungültig (%s)", source)
+        return None
+
+
+VAPID = load_vapid()
 
 
 SMTP_SECURITY = ("starttls", "ssl", "none")
@@ -1750,7 +1769,7 @@ async def ingest_signal_compat(token: str, request: Request):
 @app.get("/api/push/key")
 async def push_key():
     if not VAPID:
-        raise HTTPException(503, "VAPID_PRIVATE_KEY fehlt")
+        raise HTTPException(503, "Push ist aus: kein Schlüssel (siehe Log der App)")
     return {"key": VAPID.public_b64}
 
 

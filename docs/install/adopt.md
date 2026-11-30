@@ -27,7 +27,7 @@ In `.env` die Werte der alten Installation eintragen:
 | `BESZEL_APP_USER`, `BESZEL_APP_PASS` | **leer lassen** – QuietBoard richtet seinen Zugang selbst ein |
 | `SIGNAL_*`, `TUNNEL_TOKEN`, `ACCESS_*`, `VAPID_PRIVATE_KEY`, `PBS_TARGETS` | wie bisher, falls genutzt (gleicher VAPID-Schlüssel = vorhandene Push-Abos bleiben) |
 
-Dazu `VAPID_PRIVATE_KEY` (vorhandenen übernehmen oder neu erzeugen, siehe [Installation](index.md#installation)). `INGEST_TOKEN` nur, wenn Hosts es bisher nutzen.
+`VAPID_PRIVATE_KEY` vorhandenen übernehmen, damit die Push-Abos bleiben; ohne erzeugt die App einen neuen (Push dann auf jedem Gerät neu einschalten). `INGEST_TOKEN` nur, wenn Hosts es bisher nutzen.
 
 ## 2. Daten übernehmen
 

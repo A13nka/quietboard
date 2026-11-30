@@ -2,7 +2,8 @@
 
 Was wo herkommt (Werte aus der Umgebung/.env gehen immer vor):
 - Pflicht in .env: HC_SECRET_KEY (Healthchecks selbst; die App braucht ihn, um den API-Key so abzulegen, wie
-  Healthchecks es tut), BESZEL_ADMIN_PASSWORD (Superuser, den Beszel beim ersten Start anlegt), VAPID_PRIVATE_KEY.
+  Healthchecks es tut), BESZEL_ADMIN_PASSWORD (Superuser, den Beszel beim ersten Start anlegt).
+  Den Push-Schlüssel erzeugt die App selbst (/data/vapid.key), falls VAPID_PRIVATE_KEY fehlt.
 - Bestand: HC_API_KEY/HC_PING_KEY und ADMIN_EMAIL/ADMIN_PASSWORD in .env – dann richtet die App nichts neu ein.
 - Lokaler Healthchecks: Die App erzeugt API- und Ping-Key selbst (/data/healthchecks.json) und legt Healthchecks
   über das gemeinsame Volume Startskript und Einrichtungsdaten hin (/healthchecks-setup → dort /quietboard).
@@ -37,7 +38,6 @@ _ALNUM = string.ascii_letters + string.digits
 SECRETS = {
     "HC_SECRET_KEY": ("Healthchecks", "openssl rand -hex 32"),
     "BESZEL_ADMIN_PASSWORD": ("Beszel", "openssl rand -hex 24"),
-    "VAPID_PRIVATE_KEY": ("Push", "docker compose run --rm --no-deps status python -m app.push genkey"),
 }
 
 
@@ -46,19 +46,10 @@ SECRETS = {
 _SUGGESTED: dict[str, str] = {}
 
 
-def _vapid_key() -> str:
-    """Privater P-256-Schlüssel, roh (32 Byte) als base64url – wie `python -m app.push genkey`."""
-    from cryptography.hazmat.primitives.asymmetric import ec
-
-    k = ec.generate_private_key(ec.SECP256R1())
-    return base64.urlsafe_b64encode(k.private_numbers().private_value.to_bytes(32, "big")).rstrip(b"=").decode()
-
-
 def suggestion(key: str) -> str:
     makers = {
         "HC_SECRET_KEY": lambda: secrets.token_hex(32),
         "BESZEL_ADMIN_PASSWORD": lambda: secrets.token_hex(24),
-        "VAPID_PRIVATE_KEY": _vapid_key,
     }
     if key not in _SUGGESTED:
         _SUGGESTED[key] = makers[key]()
@@ -190,8 +181,6 @@ def problems(env=os.environ) -> list[dict]:
         need("HC_SECRET_KEY")
     if not beszel_admin(env)[1] and not beszel_remote(env):
         need("BESZEL_ADMIN_PASSWORD")
-    if not env.get("VAPID_PRIVATE_KEY"):
-        need("VAPID_PRIVATE_KEY")
     if not writable(DATA):
         out.append(
             {

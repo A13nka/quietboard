@@ -63,7 +63,7 @@ QuietBoard installiert beide, richtet sie für dich ein und legt eine ruhige Ans
 mkdir ~/quietboard && cd ~/quietboard
 wget https://github.com/A13nka/quietboard/releases/latest/download/compose.yaml
 wget -O .env https://github.com/A13nka/quietboard/releases/latest/download/env.example
-nano .env                 # die drei Secrets eintragen – jede Zeile nennt den Befehl dazu
+nano .env                 # die zwei Secrets eintragen – jede Zeile nennt den Befehl dazu
 docker compose up -d
 docker compose logs status | grep Einrichtungscode
 ```

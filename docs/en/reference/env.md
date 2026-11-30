@@ -1,6 +1,6 @@
 # Reference: `.env`
 
-`.env` is a copy of `.env.example` (in the release: `env.example`). Three secrets are required; the setup assistant sets up everything else (System → Setup). If a required value is missing, the app starts anyway and names it in the log and in the assistant. After changes: `docker compose up -d`.
+`.env` is a copy of `.env.example` (in the release: `env.example`). Two secrets are required; the setup assistant sets up everything else (System → Setup). If a required value is missing, the app starts anyway and names it in the log and in the assistant. After changes: `docker compose up -d`.
 
 ## Required: secrets
 
@@ -8,7 +8,6 @@
 | --- | --- | --- |
 | `HC_SECRET_KEY` | Django secret of Healthchecks (signs e.g. the API keys) | `openssl rand -hex 32` |
 | `BESZEL_ADMIN_PASSWORD` | superuser that Beszel creates on its first start; only the app uses it | `openssl rand -hex 24` |
-| `VAPID_PRIVATE_KEY` | key for Web Push | `docker compose run --rm --no-deps status python -m app.push genkey` |
 
 ## Basic settings
 
@@ -48,6 +47,7 @@
 | `LANGUAGE` | language of messages (`de` or `en`, default `de`) as long as it was not changed in the app |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_TLS`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | mail for QuietBoard and Healthchecks. Optional: for QuietBoard it can also be set in the interface (System → Notifications); if `SMTP_HOST` is set here, `.env` wins |
 | `VAPID_SUBJECT` | contact for push services (`mailto:…`) |
+| `VAPID_PRIVATE_KEY` | key for Web Push. Leave it empty: the app creates it on its first start and keeps it with its data (`/data/vapid.key`). Only set it to keep an existing key – a different key invalidates existing push subscriptions (then turn push on again on each device). Create with: `docker compose run --rm --no-deps status python -m app.push genkey` |
 | `BESZEL_ALERT_DOWN_MIN` | minutes until the offline alert of new hosts (default 5) |
 | `POLL_SECONDS` | polling interval of the engines (default 60) |
 | `PBS_TARGETS` | Proxmox Backup Server: `name\|url\|tokenid\|secret[\|check]`, several separated by `;`. Certificate check (recommended): SHA-256 fingerprint from the PBS dashboard ("Show Fingerprint"), `ca:/path/ca.pem` or `verify` (public CA). Without it the certificate is not checked (warning in the log; probably on by default from v0.7) |

@@ -63,7 +63,7 @@ QuietBoard installs both, configures them for you and puts one calm view on top 
 mkdir ~/quietboard && cd ~/quietboard
 wget https://github.com/A13nka/quietboard/releases/latest/download/compose.yaml
 wget -O .env https://github.com/A13nka/quietboard/releases/latest/download/env.example
-nano .env                 # put in the three secrets – each line shows the command that creates it
+nano .env                 # put in the two secrets – each line shows the command that creates it
 docker compose up -d
 docker compose logs status | grep Einrichtungscode
 ```

@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | `.env` | `~/quietboard/.env` | all secrets and settings |
 | `config/` | `~/quietboard/config/` | `checks.yaml` |
-| Volumes | `quietboard_status-data`, `quietboard_healthchecks-data`, `quietboard_beszel-data`, `quietboard_bootstrap` (only up to v0.9.4) (+ `quietboard_signal-data`) | accounts, checks, history, credentials |
+| Volumes | `quietboard_status-data`, `quietboard_healthchecks-data`, `quietboard_beszel-data`, `quietboard_bootstrap` (only up to v0.9.4) (+ `quietboard_signal-data`) | accounts, checks, history, credentials, push key |
 
 Tip: *System → Configuration (YAML) → Export* additionally saves all jobs and host settings as a readable file.
 
