@@ -9,63 +9,117 @@ QuietBoard runs as a Docker Compose stack on a Linux server: a small VPS, a VM o
 | System | Debian 12/13 or Ubuntu 22.04+ (other Linux systems with Docker work too) | Debian 13 |
 | CPU / RAM | 1 vCPU / 1 GB | 2 vCPU / 2 GB |
 | Disk | 10 GB free | 20 GB |
-| Software | Docker Engine with the Compose plugin, `curl`, `openssl` | – |
+| Software | Docker Engine with the Compose plugin (2.24 or newer), `openssl` to create the secrets | – |
 
-Measured on a 2 GB VM without swap: the whole stack needs about 350 MB (Healthchecks ≈ 270 MB, app ≈ 70 MB, Beszel ≈ 15 MB); Signal adds ≈ 180 MB.
+Measured on a 2 GB VM without swap: the whole stack needs about 350 MB (Healthchecks ≈ 270 MB, app ≈ 50–70 MB, Beszel ≈ 15 MB); Signal adds ≈ 180 MB.
 
 Install Docker if it is missing: [docs.docker.com/engine/install](https://docs.docker.com/engine/install/). Then add your user to the `docker` group (`sudo usermod -aG docker $USER`, log in again).
 
-## One-command installation
+## What gets installed
+
+`compose.yaml` contains five services – each one set up the way its own documentation describes:
+
+| Service | Purpose | runs |
+| --- | --- | --- |
+| `status` | the app: interface, notifications, host installer; connects and sets up the others | always |
+| `healthchecks` | jobs and pings ([Healthchecks](https://healthchecks.io)) | always |
+| `beszel` | hosts and metrics ([Beszel](https://beszel.dev)) | always |
+| `signal-api` | sending via Signal | only with `--profile signal` |
+| `cloudflared` | Cloudflare Tunnel | only with `--profile tunnel` |
+
+Three secrets are required in `.env`. Everything else – your account, the logins for Healthchecks and Beszel, the keys –
+is set up by the **setup assistant** in the app.
+
+## Installation
 
 ```bash
-curl -fsSL https://github.com/A13nka/quietboard/releases/latest/download/install.sh | ADMIN_EMAIL=you@example.org bash
+mkdir ~/quietboard && cd ~/quietboard
+wget https://github.com/A13nka/quietboard/releases/latest/download/compose.yaml
+wget -O .env https://github.com/A13nka/quietboard/releases/latest/download/env.example
+chmod 600 .env
 ```
 
-The script
+Put the three secrets into `.env`. The template shows the command that creates each one:
 
-1. creates `~/quietboard` (another location: `QB_DIR=/opt/quietboard` before `bash`; the folder must be writable for your user) and downloads `compose.yaml`,
-2. creates `.env` with all secrets (mode 600) and detects the server's IP address,
-3. shows which images it pulls and starts the services – Healthchecks and Beszel set themselves up,
-4. prints the addresses, the **setup code** and the command for adding hosts.
+| Value | Purpose | Create with |
+| --- | --- | --- |
+| `HC_SECRET_KEY` | Healthchecks (signs sessions and API keys) | `openssl rand -hex 32` |
+| `BESZEL_ADMIN_PASSWORD` | superuser that Beszel creates on its first start; the app sets up Beszel with it | `openssl rand -hex 24` |
+| `VAPID_PRIVATE_KEY` | push to your phone | `docker compose run --rm --no-deps status python -m app.push genkey` |
 
-```text
-QuietBoard is running – installed in /home/you/quietboard
-  App           http://192.0.2.10:8088
-  Healthchecks  http://192.0.2.10:8000
-  Beszel        http://192.0.2.10:8090
-  Login for Healthchecks and Beszel: you@example.org, password: grep ADMIN_PASSWORD /home/you/quietboard/.env
+It also works without `openssl`: leave the fields empty, start, create the account – the setup assistant then shows
+freshly generated lines to copy into `.env`. Then `docker compose up -d`.
 
-Next steps:
-  1. Open http://192.0.2.10:8088 and create the admin account – setup code: K7QM-3XPA
-  2. Connect this server itself as a host (as root or a user with sudo):
-       curl -fsSL -H "Authorization: Bearer …" http://192.0.2.10:8088/api/install/host.sh | bash
-  3. Connect every other host with the same command (also in the app under System → Add host).
+Then start and fetch the setup code:
+
+```bash
+docker compose up -d
+docker compose logs status | grep Einrichtungscode
 ```
 
-The installer speaks German on servers with a German locale and English otherwise; `LANGUAGE=en` or `LANGUAGE=de` before `bash` forces a language.
+If a secret is missing, the app starts anyway and says in the log and in the browser which value is missing and how to
+create it. An e-mail address or an SMTP server is not needed for the installation.
+
+## The setup assistant
+
+Open `http://<server>:8088` and create the admin account with the setup code (e-mail and password). Then
+**System → Setup** guides you step by step; every step is checked before it turns green:
+
+1. **Account** – created.
+2. **Basics** – are all secrets there, are the data folders writable? If a secret is missing, the assistant shows a freshly generated line to copy into `.env`; for other problems the cause and the command that fixes it.
+3. **Healthchecks** – “Set up” creates your login in Healthchecks (e-mail and password of your account), a project and the keys. Until then Healthchecks waits (`docker compose ps` shows it as “starting”). If Healthchecks runs elsewhere: enter its address, API key and ping key.
+4. **Beszel** – connects with the superuser from `.env`; optionally “Set up” creates your own Beszel login. If Beszel runs elsewhere: enter its address and superuser.
+5. **Notifications** (optional) – mail, push, Signal.
+6. **First host** – run the command from **System → Add host** on every machine.
 
 !!! tip "The server is a host, too"
-    The installer only sets up QuietBoard itself. To see the server in the host list (CPU, RAM, disk, updates), run the host command from step 2 on it once – exactly like on any other machine.
+    The compose stack only runs QuietBoard itself. To see the server in the host list (CPU, RAM, disk, updates), run the command from **System → Add host** on it once – exactly like on any other machine.
 
-Options as environment variables before `bash`: `QB_VERSION=v0.4.0` (a specific version), `PUBLIC_HOST=status.example.org` (address under which hosts reach the server), `TZ=Europe/Berlin`, `SITE_NAME=Homelab`, `LANGUAGE=en` (language of notifications), `QB_DIR=/opt/quietboard`, `QB_DATA_DIR=/srv/quietboard` (data in folders instead of Docker volumes, see [Data in your own folders](storage.md)).
+More settings are commented in `.env`, for example `TZ`, `SITE_NAME`, `LANGUAGE` (language of notifications),
+`BIND_ADDR` (listen on one address only, see [Network](network.md)), the addresses for hosts and SMTP for mail. A
+specific version instead of the newest: download the `compose.yaml` of that release (`…/releases/download/v0.9.5/compose.yaml`)
+or set `QB_VERSION=v0.9.5` in `.env`. Data in folders instead of Docker volumes: [Data in your own folders](storage.md).
 
-## First steps after installation
+## Alternative: with the installer
 
-1. **Open the app** (`http://<server>:8088`) and create the admin account with the setup code. The code is also in the log: `docker compose logs status | grep Einrichtungscode`.
-2. **System → Add host:** run the command shown on every host – including the QuietBoard server itself. The host appears under “Hosts” within a few seconds.
-3. **System → Notifications:** check the mail recipients and the time of the morning digest, set the language of notifications, click “Send test”. Mail needs an SMTP server in `.env` ([Notifications](../notifications.md)).
-4. **On your phone:** open the app in the browser, add it to the home screen, enable notifications under System (needs HTTPS, see [Network](network.md)).
-5. **Monitor jobs** (backups, scripts): [Jobs and checks](../jobs.md).
+If you prefer it automated, use the installer. It does the same as the steps above and additionally takes care of what
+a container cannot see; the rest is done by the setup assistant here, too:
+
+```bash
+curl -fsSL https://github.com/A13nka/quietboard/releases/latest/download/install.sh | bash
+```
+
+| | By hand (`docker compose up`) | Installer |
+| --- | --- | --- |
+| Secrets | create them yourself (commands in `.env`) | creates them |
+| Addresses for hosts and links | taken from the address you open the app with – with a name, set `HC_PUBLIC_URL` yourself | writes the server's IP into `.env` (or `PUBLIC_HOST=…`) and limits `HC_ALLOWED_HOSTS` to it |
+| Server with a public IP without `BIND_ADDR` | check yourself ([Network](network.md)) | warns |
+| Data in your own folders | commands from [Data in your own folders](storage.md) | `QB_DATA_DIR=/srv/quietboard` |
+| Output | `docker compose logs status` | addresses and setup code |
+| Updating | download the new `compose.yaml`, `pull`, `up` | run it again |
+| Trust | you see every step | a script from the internet runs with your permissions – read it first or take it from the [release bundle](#from-the-release-bundle) |
+
+More options as environment variables before `bash`: `QB_VERSION=v0.9.5`, `QB_DIR=/opt/quietboard` (must be writable
+for your user), `TZ`, `SITE_NAME`, `LANGUAGE=en|de` (language of the output and of notifications) and `SMTP_*`.
+
+## After the setup
+
+1. **On your phone:** open the app in the browser, add it to the home screen, enable notifications under System (needs HTTPS, see [Network](network.md)).
+2. **Monitor jobs** (backups, scripts): [Jobs and checks](../jobs.md).
+3. **Backup:** `.env` holds all secrets – back it up together with the data ([Backup](backup.md)).
 
 ## From the release bundle
 
-If you prefer not to pipe into bash: download `quietboard-vX.Y.Z.tar.gz` and `SHA256SUMS` from [Releases](https://github.com/A13nka/quietboard/releases), verify, unpack and start:
+If you want to verify the files: download `quietboard-vX.Y.Z.tar.gz` and `SHA256SUMS` from [Releases](https://github.com/A13nka/quietboard/releases), verify, unpack and start:
 
 ```bash
 sha256sum -c SHA256SUMS --ignore-missing
 tar xzf quietboard-v*.tar.gz && cd quietboard-v*/
-ADMIN_EMAIL=you@example.org ./install.sh
+cp .env.example .env && chmod 600 .env && nano .env    # put in the three secrets
+docker compose up -d
 ```
+
+Or run the installer in the unpacked folder: `./install.sh`.
 
 ## Next
 

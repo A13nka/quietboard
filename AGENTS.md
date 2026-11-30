@@ -15,17 +15,17 @@ QuietBoard: metrics, jobs and updates of a homelab in one calm view; sets itself
 - Runtime data only in Docker volumes, never in the project folder. No symlinks.
 - venv and caches live in `~/.cache/quietboard` (see Makefile).
 - Before every commit: `make lint test`. For changes to compose or ingest also `make e2e`.
-- Scripts in `bootstrap/` are embedded in `compose.yaml` – run `make configs` after changing them.
+- `compose.yaml` has exactly five services (no init containers); Healthchecks is set up via `app/hcfiles/`.
 
 ## Workflow
 One topic = one branch (`feat/…`, `fix/…`, `docs/…`) = one pull request against `main`. CI (lint, tests, e2e, license check, docs) must be green.
 
 ## Commands
-`make help` · `make setup` · `make dev` · `make dev-fakehost` · `make test` · `make lint` · `make e2e` · `make configs` · `make release VERSION=…`
+`make help` · `make setup` · `make dev` · `make dev-fakehost` · `make test` · `make lint` · `make e2e` · `make e2e-empty` · `make release VERSION=…`
 
 ## Layout
 - `app/` FastAPI app + PWA (`static/`); `app/demo.py` sample data (`DEMO=true`); `app/bootstrap.py` credentials, Beszel setup and alerts; `app/auth.py` accounts, sessions, settings (SQLite)
-- `bootstrap/` scripts for `healthchecks-init`, embedded in `compose.yaml`
+- `app/hcfiles/` start script and setup for Healthchecks; `app/engines.py` required secrets, setup assistant
 - `tools/hc_sync.py` checks.yaml → Healthchecks · `tools/keepalive_test.py` connection test against Healthchecks (used by e2e)
 - `hosts/` scripts for monitored hosts (`hc`, `updates-report`, security updates, Beszel agent, Synology)
 - `config/checks.example.yaml` sample configuration (matches the demo data)

@@ -41,6 +41,7 @@ code{background:var(--chip);border-radius:6px;padding:1px 6px;font-size:13px}
     <button id="btn" type="submit">Anmelden</button>
   </form>
   <div class="hint" id="hint" hidden><span id="hintT">Der Einrichtungscode steht im Log des Servers:</span><br><code>docker compose logs status | grep Einrichtungscode</code></div>
+  <div class="hint" id="probs" hidden></div>
 </main>
 <script src="/static/i18n.js"></script>
 <script>
@@ -60,7 +61,14 @@ async function init() {
   document.title = 'QuietBoard – ' + t(setup ? 'Einrichtung' : 'Anmeldung');
   $('#h').textContent = st.site ? 'QuietBoard · ' + st.site : 'QuietBoard';
   if (setup) {
-    $('#sub').textContent = t('Willkommen! Lege das Admin-Konto an. Es gilt nur für diese App – Healthchecks und Beszel haben eigene Zugänge (ADMIN_EMAIL in .env).');
+    $('#sub').textContent = t('Willkommen! Lege das Admin-Konto an. Danach führt der Einrichtungsassistent durch Healthchecks und Beszel – dein Login gilt dort auch.');
+    const pr = st.problems || [];
+    if (pr.length) {
+      const esc = x => String(x).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+      $('#probs').innerHTML = '<b>' + esc(t('Noch offen in .env (danach docker compose up -d):')) + '</b><br>' + esc(t('Nach dem Anlegen des Kontos zeigt der Einrichtungsassistent fertige Werte zum Kopieren – oder selbst erzeugen:')) + pr.map(p =>
+        '<br>' + esc(t(p.text, {key: p.key, what: p.what})) + '<br><code>' + esc(p.fix) + '</code>').join('');
+      $('#probs').hidden = false;
+    }
     $('#codeL').hidden = $('#nameL').hidden = $('#hint').hidden = false;
     $('#code').required = true;
     $('#password').autocomplete = 'new-password';

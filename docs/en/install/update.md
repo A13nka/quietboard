@@ -9,27 +9,46 @@
 | `v0.4.0` | exactly this version |
 | `edge` | current development state (`main`), for testing only |
 
-The version is stored in `.env` as `QB_VERSION`. The installer pins the newest release version (e.g. `v0.6.1`).
-
-**Important:** with a pinned version, `docker compose pull` fetches exactly that version again and again. Updating then
-means running the installer again (it moves a pinned version to the newest one) or changing the value in `.env` by
-hand. If you want bug fixes automatically, set `QB_VERSION=v0` or `v0.6` – the installer leaves such floating tags in
-place.
+The `compose.yaml` of a release is pinned to that release's version. `QB_VERSION` in `.env` overrides it: a fixed
+version (`v0.9.5`) or a floating tag (`v0`, `v0.9`) that brings bug fixes automatically.
 
 ## Updating
 
-Run the installer again – it shows which images it pulls, loads new versions and keeps `.env` and all data:
+Put the new `compose.yaml` into the folder, then pull the images and restart. `.env`, secrets and all data stay:
+
+```bash
+cd ~/quietboard
+wget -O compose.yaml https://github.com/A13nka/quietboard/releases/latest/download/compose.yaml
+docker compose pull && docker compose up -d --remove-orphans
+```
+
+With a floating tag in `.env` (e.g. `QB_VERSION=v0`), `docker compose pull && docker compose up -d` is enough for bug
+fixes. You still need the new `compose.yaml` when a release brings new services or new versions of Healthchecks/Beszel –
+the [changelog](https://github.com/A13nka/quietboard/blob/main/CHANGELOG.md) says so.
+
+The [installer](index.md#alternative-with-the-installer) does the same in one step – it downloads the new
+`compose.yaml`, moves a pinned `QB_VERSION` to the newest one and restarts:
 
 ```bash
 curl -fsSL https://github.com/A13nka/quietboard/releases/latest/download/install.sh | bash
 ```
 
-Only the images, without a new `compose.yaml`:
+!!! note "From v0.9.4 or older to v0.9.5"
+    `compose.yaml` now has exactly five services; `healthchecks-init` and `beszel-init` are gone (`--remove-orphans`
+    cleans them up). Your `.env` stays valid – `ADMIN_EMAIL`, `ADMIN_PASSWORD` and `HC_SECRET_KEY` keep working.
+    The only new thing: the Healthchecks keys must be in `.env`. The installer moves them automatically; by hand, run
+    this once in `~/quietboard` before `docker compose up -d`:
 
-```bash
-cd ~/quietboard
-docker compose pull && docker compose up -d
-```
+    ```bash
+    keys=$(docker run --rm -v quietboard_bootstrap:/b:ro alpine:3.22 cat /b/healthchecks.json)
+    echo "HC_API_KEY=$(echo "$keys" | grep -o '"api_key": *"[^"]*"' | cut -d'"' -f4)" >> .env
+    echo "HC_PING_KEY=$(echo "$keys" | grep -o '"ping_key": *"[^"]*"' | cut -d'"' -f4)" >> .env
+    ```
+
+    If you had set `HC_EXTRA_HOSTS`: Healthchecks now accepts requests under any name by default (`HC_ALLOWED_HOSTS`,
+    default `*`). If you want it stricter, put the complete list there – including `healthchecks` for the app. The
+    alias `status-app` (tunnel targets of a predecessor app) is no longer in the compose file – see
+    [Adoption](adopt.md#alias-status-app).
 
 Before bigger version jumps: make a [backup](backup.md) and read the [changelog](https://github.com/A13nka/quietboard/blob/main/CHANGELOG.md).
 

@@ -20,7 +20,7 @@ QuietBoard braucht drei Ports. Alles andere bleibt im Docker-Netz.
 
 Freigeben (wenn überhaupt) nur **Port 8088** (die App). Healthchecks (8000) und Beszel (8090) brauchen nur die eigenen Hosts – also LAN oder VPN, nie das offene Internet.
 
-`BIND_ADDR` in `.env` legt fest, auf welcher Adresse die Ports lauschen (Standard: alle). Die Adressen, unter denen Hosts den Server erreichen, stehen in `HC_PUBLIC_URL`, `HC_PING_ENDPOINT` und `BESZEL_PUBLIC_URL`; `install.sh` setzt sie auf die erste IP des Servers. Nach einer Änderung: `docker compose up -d`.
+`BIND_ADDR` in `.env` legt fest, auf welcher Adresse die Ports lauschen (Standard: alle). Die Adressen, unter denen Hosts den Server erreichen, stehen in `HC_PUBLIC_URL`, `HC_PING_ENDPOINT` und `BESZEL_PUBLIC_URL`. Bleiben sie leer, bekommen die Hosts die Adresse, unter der du die App im Browser geöffnet hast (mit Port 8000 bzw. 8090). Unter welchen Namen Healthchecks Anfragen annimmt, steht in `HC_ALLOWED_HOSTS` – Standard `*` (alle). Enger geht es mit einer Liste, die `healthchecks` (für die App) und alle Namen und IPs enthält, unter denen Hosts und Browser Healthchecks erreichen, z. B. `HC_ALLOWED_HOSTS=healthchecks,192.168.1.10,hc.example.org`; der Installer trägt das so ein. Nach einer Änderung: `docker compose up -d`.
 
 ## Docker umgeht die Firewall (ufw)
 
@@ -39,7 +39,8 @@ wirkt deshalb nicht auf die Container-Ports. Auf einem Server mit öffentlicher 
   Es zählen die Ports **im Container** (8080 für die App, nicht 8088). Damit die Regeln einen Neustart überstehen:
   `iptables-persistent` (`netfilter-persistent save`) oder ein eigener systemd-Dienst.
 
-`install.sh` warnt, wenn der Server eine öffentliche Adresse hat und `BIND_ADDR` nicht gesetzt ist.
+!!! warning "Server mit öffentlicher IP"
+    Hat der Server eine öffentliche Adresse (VPS), sind ohne `BIND_ADDR` die Ports 8088, 8000 und 8090 aus dem Internet erreichbar – Docker umgeht ufw. `BIND_ADDR` setzen oder Regeln in `DOCKER-USER` anlegen.
 
 ## Host-Befehl nur über vertraute Wege
 
@@ -72,11 +73,12 @@ Viele Homelabs verbinden ihre Rechner per Tailscale oder NetBird. Dann ist das V
 1. Tailscale/NetBird auf dem quietboard-Server und allen Hosts installieren.
 2. Die Tailnet- bzw. NetBird-Adresse des Servers (z. B. `100.64.0.10` oder `quietboard.tailnet-name.ts.net`) als Adresse für die Hosts eintragen:
    ```bash
-   cd ~/quietboard
-   PUBLIC_HOST=100.64.0.10 ./generate-env.sh     # setzt leere Adressen; vorhandene in .env von Hand ändern
-   docker compose up -d
+   # in ~/quietboard/.env
+   HC_PUBLIC_URL=http://100.64.0.10:8000
+   HC_PING_ENDPOINT=http://100.64.0.10:8000/ping/
+   BESZEL_PUBLIC_URL=http://100.64.0.10:8090
    ```
-   oder gleich bei der Installation: `… | PUBLIC_HOST=100.64.0.10 ADMIN_EMAIL=… bash`.
+   danach `docker compose up -d`.
 3. Optional `BIND_ADDR=100.64.0.10`, damit die Ports nur im VPN lauschen.
 4. Die Hosts mit dem Befehl aus „Host hinzufügen“ anbinden – er enthält jetzt die VPN-Adresse.
 

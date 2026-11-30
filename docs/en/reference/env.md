@@ -1,34 +1,49 @@
 # Reference: `.env`
 
-`install.sh` or `generate-env.sh` creates `.env` and fills in all secrets. Values passed to `install.sh` as environment variables (e.g. `ADMIN_EMAIL=… TZ=… bash`) end up there too. After changes: `docker compose up -d`.
+`.env` is a copy of `.env.example` (in the release: `env.example`). Three secrets are required; the setup assistant sets up everything else (System → Setup). If a required value is missing, the app starts anyway and names it in the log and in the assistant. After changes: `docker compose up -d`.
+
+## Required: secrets
+
+| Variable | Meaning | Create with |
+| --- | --- | --- |
+| `HC_SECRET_KEY` | Django secret of Healthchecks (signs e.g. the API keys) | `openssl rand -hex 32` |
+| `BESZEL_ADMIN_PASSWORD` | superuser that Beszel creates on its first start; only the app uses it | `openssl rand -hex 24` |
+| `VAPID_PRIVATE_KEY` | key for Web Push | `docker compose run --rm --no-deps status python -m app.push genkey` |
 
 ## Basic settings
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `ADMIN_EMAIL` | – (required) | admin login for Healthchecks and Beszel, first mail recipient |
 | `TZ` | `Europe/Berlin` | time zone for the morning digest and display |
 | `SITE_NAME` | `Homelab` | name in the interface and messages |
-| `HC_PUBLIC_URL` | `http://<first IP>:8000` | address of the Healthchecks interface |
-| `HC_PING_ENDPOINT` | `http://<first IP>:8000/ping/` | ping address the hosts use |
-| `BESZEL_PUBLIC_URL` | `http://<first IP>:8090` | hub address for agents and browser |
-| `QB_VERSION` | `latest` | app version: `latest`, `v0`, `v0.4`, `v0.4.0`, `edge` |
+| `HC_PUBLIC_URL` | empty: the address the app was opened with, port 8000 | address of the Healthchecks interface |
+| `HC_PING_ENDPOINT` | like `HC_PUBLIC_URL` + `/ping/` | ping address the hosts use |
+| `BESZEL_PUBLIC_URL` | empty: as above, port 8090 | hub address for agents and browser |
+| `HC_ALLOWED_HOSTS` | `*` | names under which Healthchecks accepts requests; stricter: `healthchecks,<IP>,<name>` |
+| `QB_VERSION` | version of the `compose.yaml` | app version: `latest`, `v0`, `v0.9`, `v0.9.5`, `edge` |
 
-## Secrets (generated automatically)
+## Data
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `STATUS_DATA`, `HC_DATA`, `BESZEL_DATA`, `SIGNAL_DATA` | Docker volumes | own folder per service; owners: 10001, 999, root, 1000 ([Data in your own folders](../install/storage.md)) |
+
+## Existing installations and services elsewhere
 
 | Variable | Meaning |
 | --- | --- |
-| `ADMIN_PASSWORD` | password of the Healthchecks and Beszel admin |
-| `HC_SECRET_KEY` | Django secret of Healthchecks (signs e.g. the API keys) |
-| `INGEST_TOKEN` | token of the hosts for update reports, messages and the host installer |
-| `VAPID_PRIVATE_KEY` | key for Web Push |
+| `HC_API_KEY`, `HC_PING_KEY` | keys of an existing Healthchecks project – then the app does not set up Healthchecks |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | superuser of an existing Beszel (up to v0.9.4 also the login for Healthchecks and Beszel) |
+| `BESZEL_ADMIN_EMAIL` | e-mail of the Beszel superuser (default `quietboard@admin.local`) |
+| `BESZEL_APP_USER`, `BESZEL_APP_PASS` | existing read-only access of the app to Beszel |
+| `HC_URL`, `BESZEL_URL`, `SIGNAL_URL` | addresses of the services as the app sees them (default: the containers); services elsewhere can also be entered in the assistant |
+| `INGEST_TOKEN` | shared token of older hosts (new hosts get their own) |
 
 ## Optional
 
 | Variable | Meaning |
 | --- | --- |
 | `BIND_ADDR` | only listen on this address (e.g. a VPN IP) |
-| `HC_EXTRA_HOSTS` | more names/IPs under which Healthchecks should be reachable (comma-separated) |
 | `STATUS_PORT`, `HC_PORT`, `BESZEL_PORT` | other host ports (default 8088, 8000, 8090) |
 | `LANGUAGE` | language of messages (`de` or `en`, default `de`) as long as it was not changed in the app |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_TLS`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | mail for QuietBoard and Healthchecks |
@@ -44,7 +59,6 @@
 | `HEARTBEAT` | `0` turns off the heartbeat check `quietboard/app` in Healthchecks (on by default; recreated when missing) |
 | `PUBLIC_URL` | address of the web UI, e.g. `https://status.example.org` – for links in Signal and mail messages (optional) |
 | `PUBLIC_ORIGINS` | only needed if a proxy rewrites the `Host` header: addresses of the web UI, e.g. `https://status.example.org` |
-| `HC_API_KEY`, `HC_PING_KEY`, `BESZEL_APP_USER`, `BESZEL_APP_PASS` | existing Healthchecks/Beszel instead of self-setup |
 | `STATUS_IMAGE` | a completely different image (e.g. built locally) |
 | `DEMO` | sample data instead of real engines |
 | `ALLOW_NO_AUTH` | **for tests only:** app without sign-in |

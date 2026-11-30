@@ -4,16 +4,16 @@ Wer Healthchecks und Beszel schon betreibt, kann QuietBoard darüber setzen, ohn
 
 ## 1. `.env` anlegen
 
-Im neuen Ordner (z. B. `~/quietboard`) einmal `install.sh` laufen lassen ist hier **nicht** der richtige Weg, weil es sofort startet. Stattdessen die Dateien holen und `.env` von Hand vorbereiten:
+Die Dateien holen, aber noch **nicht** starten – erst `.env` vorbereiten:
 
 ```bash
 mkdir -p ~/quietboard/config && cd ~/quietboard
-V=$(curl -fsSL https://api.github.com/repos/A13nka/quietboard/releases/latest | grep -o '"tag_name": *"[^"]*"' | cut -d'"' -f4)
-for f in compose.yaml .env.example generate-env.sh; do curl -fsSLO "https://raw.githubusercontent.com/A13nka/quietboard/$V/$f"; done
-chmod +x generate-env.sh
+wget https://github.com/A13nka/quietboard/releases/latest/download/compose.yaml
+wget -O .env https://github.com/A13nka/quietboard/releases/latest/download/env.example
+chmod 600 .env
 ```
 
-In `.env` die Werte der alten Installation eintragen, **bevor** `generate-env.sh` läuft (es füllt nur leere Felder):
+In `.env` die Werte der alten Installation eintragen:
 
 | Variable | Wert |
 | --- | --- |
@@ -21,13 +21,13 @@ In `.env` die Werte der alten Installation eintragen, **bevor** `generate-env.sh
 | `HC_API_KEY`, `HC_PING_KEY` | API-Key (Schreibrecht) und Ping-Key des Projekts. Sind beide gesetzt, ändert QuietBoard an Healthchecks **nichts** (keine neuen Keys, kein neues Passwort) |
 | `INGEST_TOKEN` | Token, mit dem Hosts bisher Update-Berichte schicken (falls vorhanden) – sonst neu |
 | `HC_PUBLIC_URL`, `HC_PING_ENDPOINT`, `BESZEL_PUBLIC_URL` | die bisherigen Adressen (`SITE_ROOT`, `PING_ENDPOINT`, `APP_URL`) |
-| `HC_EXTRA_HOSTS` | weitere Namen/IPs aus dem alten `ALLOWED_HOSTS` |
+| `HC_ALLOWED_HOSTS` | das alte `ALLOWED_HOSTS` plus `healthchecks` (oder leer lassen: alle Namen) |
 | `SMTP_*` | die alten `EMAIL_*`-Werte von Healthchecks |
-| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Dein bisheriger Beszel-Login (empfohlen) **oder** eine neue Adresse. QuietBoard nutzt diesen Beszel-Admin für den Nur-Lesen-Zugang, den Agent-Token neuer Hosts und die Standard-Alarme. Bei der bisherigen Adresse gilt danach `ADMIN_PASSWORD` als Beszel-Passwort – trägst du dort dein jetziges Passwort ein, ändert sich nichts. Beszel-Mails dieses Kontos übernimmt QuietBoard (Mail-Kanal) |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Dein bisheriger Beszel-Superuser (empfohlen) **oder** ein neuer – dann `BESZEL_ADMIN_PASSWORD` statt dieser beiden setzen. QuietBoard nutzt diesen Beszel-Admin für den Nur-Lesen-Zugang, den Agent-Token neuer Hosts und die Standard-Alarme. Bei der bisherigen Adresse gilt danach `ADMIN_PASSWORD` als Beszel-Passwort – trägst du dort dein jetziges Passwort ein, ändert sich nichts. Beszel-Mails dieses Kontos übernimmt QuietBoard (Mail-Kanal) |
 | `BESZEL_APP_USER`, `BESZEL_APP_PASS` | **leer lassen** – QuietBoard richtet seinen Zugang selbst ein |
 | `SIGNAL_*`, `TUNNEL_TOKEN`, `ACCESS_*`, `VAPID_PRIVATE_KEY`, `PBS_TARGETS` | wie bisher, falls genutzt (gleicher VAPID-Schlüssel = vorhandene Push-Abos bleiben) |
 
-Danach `./generate-env.sh` für die übrigen Secrets.
+Dazu `VAPID_PRIVATE_KEY` (vorhandenen übernehmen oder neu erzeugen, siehe [Installation](index.md#installation)). `INGEST_TOKEN` nur, wenn Hosts es bisher nutzen.
 
 ## 2. Daten übernehmen
 
@@ -49,11 +49,26 @@ Ordner einer früheren Status-App mit `updates.json`, `events.json` usw. lassen 
 ```bash
 cd /pfad/alt && docker compose stop          # alte Container anhalten (Ports frei, Daten bleiben)
 cd ~/quietboard && docker compose up -d
-docker compose logs healthchecks-init        # muss „keine Änderung (Übernahme)“ melden
+docker compose ps                            # healthchecks läuft sofort (Keys aus .env)
 ```
 
 Prüfen: In der App erscheinen alle Checks und Hosts, *System* zeigt Healthchecks und Beszel verbunden. Hosts, `hc`-Pings und Agents laufen unverändert weiter.
 
-Der App-Container ist im Docker-Netz auch unter dem Namen `status-app` erreichbar. Tunnel-Ziele und Beszel-Webhooks einer Vorgänger-App mit diesem Namen funktionieren also weiter; einen zweiten Webhook zur App legt QuietBoard dann nicht an.
+Der Einrichtungsassistent zeigt Healthchecks und Beszel als „aus `.env`“ verbunden.
+
+## Zweitname `status-app`
+
+Hieß die App bisher `status-app` (Tunnel-Ziele, Beszel-Webhooks), diesen Namen über eine `compose.override.yaml` im
+Ordner `~/quietboard` dazugeben – Updates lassen die Datei unverändert:
+
+```yaml
+services:
+  status:
+    networks:
+      default:
+        aliases: [status-app]
+```
+
+Einen zweiten Webhook zur App legt QuietBoard dann nicht an.
 
 **Zurück:** `docker compose down` in `~/quietboard`, dann die alte Installation wieder starten – die Daten bleiben kompatibel. Vorher trotzdem [sichern](backup.md).

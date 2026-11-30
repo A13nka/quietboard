@@ -4,7 +4,7 @@ Kein Dienst ohne Login: QuietBoard zeigt ohne Anmeldung nichts an.
 
 ## Erster Start
 
-Beim ersten Start gibt es noch kein Konto. Die App schreibt einen **Einrichtungscode** ins Log (und `install.sh` zeigt ihn an). Wer ihn kennt, legt unter `http://<server>:8088` das erste Admin-Konto an:
+Beim ersten Start gibt es noch kein Konto. Die App schreibt einen **Einrichtungscode** ins Log (`docker compose logs status | grep Einrichtungscode`). Wer ihn kennt, legt unter `http://<server>:8088` das erste Admin-Konto an:
 
 ```bash
 docker compose logs status | grep Einrichtungscode
@@ -21,7 +21,7 @@ Der Code gilt, bis das erste Konto existiert; nach einem Neustart gibt es einen 
 
 Benutzer anlegen unter **System → Benutzer**. Passwörter: mindestens 10 Zeichen, gespeichert mit scrypt. Nach 10 Fehlversuchen von einer Adresse (bzw. 20 für ein Konto insgesamt) ist die Anmeldung für 15 Minuten gesperrt. Wer sein Passwort ändert, wird auf allen anderen Geräten abgemeldet. Sitzungen gelten 30 Tage.
 
-Healthchecks und Beszel haben eigene Admin-Zugänge: `ADMIN_EMAIL` und `ADMIN_PASSWORD` aus `.env`.
+In Healthchecks und Beszel meldest du dich mit derselben Mail und demselben Passwort an – das legt der Einrichtungsassistent dort an (System → Einrichtung). Den internen Superuser von Beszel (`BESZEL_ADMIN_PASSWORD` in `.env`) braucht nur die App. Bestehende Installationen nutzen weiter `ADMIN_EMAIL`/`ADMIN_PASSWORD` aus `.env`.
 
 ## Sprache
 

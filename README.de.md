@@ -57,13 +57,21 @@ QuietBoard installiert beide, richtet sie für dich ein und legt eine ruhige Ans
 
 ## Schnellstart
 
-**1. Server installieren** (Debian/Ubuntu mit Docker):
+**1. Server installieren** (Linux mit Docker und Compose) – ohne Skript:
 
 ```bash
-curl -fsSL https://github.com/A13nka/quietboard/releases/latest/download/install.sh | ADMIN_EMAIL=du@example.org bash
+mkdir ~/quietboard && cd ~/quietboard
+wget https://github.com/A13nka/quietboard/releases/latest/download/compose.yaml
+wget -O .env https://github.com/A13nka/quietboard/releases/latest/download/env.example
+nano .env                 # die drei Secrets eintragen – jede Zeile nennt den Befehl dazu
+docker compose up -d
+docker compose logs status | grep Einrichtungscode
 ```
 
-**2. Angezeigte Adresse öffnen**, Einrichtungscode eingeben, Admin-Konto anlegen.
+Oder in einem Schritt mit dem optionalen Installer, der zusätzlich die Server-IP einträgt und Adressen und Einrichtungscode anzeigt:
+`curl -fsSL https://github.com/A13nka/quietboard/releases/latest/download/install.sh | bash`
+
+**2. `http://<server>:8088` öffnen**, Einrichtungscode eingeben, Admin-Konto anlegen.
 
 **3. Hosts anbinden:** *System → Host hinzufügen* zeigt einen Befehl – auf jedem Rechner ausführen, den du im Blick haben willst:
 
@@ -73,7 +81,7 @@ curl -fsSL -H "Authorization: Bearer <token>" http://<server>:8088/api/install/h
 
 Die Hosts erscheinen nach etwa einer Minute. Jobs meldest du mit `hc run <check> -- <befehl>`.
 
-Lieber nichts per `curl | bash`? Release-Paket laden, `SHA256SUMS` prüfen und `./install.sh` ausführen – siehe [Installationsanleitung](https://a13nka.github.io/quietboard/install/).
+Dateien lieber prüfen? Release-Paket laden und `SHA256SUMS` vergleichen – siehe [Installationsanleitung](https://a13nka.github.io/quietboard/install/).
 
 ## So funktioniert es
 

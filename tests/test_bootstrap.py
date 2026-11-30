@@ -31,6 +31,14 @@ class FakeBeszel:
         path, method = request.url.path, request.method
         self.calls.append(f"{method} {path}")
         body = json.loads(request.content) if request.content else {}
+        if path == "/api/beszel/first-run":
+            return httpx.Response(200, json={"firstRun": not self.users})
+        if path == "/api/beszel/create-user" and method == "POST":
+            if self.users or self.superusers:
+                return httpx.Response(404, json={})
+            self.superusers[body["email"]] = body["password"]
+            self.users["u0"] = {"id": "u0", "email": body["email"], "password": body["password"], "role": "admin"}
+            return httpx.Response(200, json={"msg": "ok"})
         if path == "/api/collections/_superusers/auth-with-password":
             ok = self.superusers.get(body["identity"]) == body["password"]
             return httpx.Response(200, json={"token": "su-token"}) if ok else httpx.Response(400, json={})
@@ -130,6 +138,25 @@ def test_existing_token_is_reused(dirs):
     assert len(fake.tokens) == 1
 
 
+def test_fresh_beszel_gets_first_account_from_app(dirs):
+    fake = FakeBeszel()
+    fake.superusers = {}  # frisches Beszel: nur der interne Installations-Superuser, kein Benutzer
+    result = run(fake)
+    assert fake.superusers == {"admin@example.org": "su-pass"}
+    assert "POST /api/beszel/create-user" in fake.calls
+    assert sorted(u["role"] for u in fake.users.values()) == ["admin", "readonly"]
+    assert result["agent_token"] and result["hub_key"]
+
+
+def test_beszel_set_up_by_someone_else_is_reported(dirs):
+    fake = FakeBeszel()
+    fake.superusers = {"fremd@example.org": "x"}
+    fake.users = {"u9": {"id": "u9", "email": "fremd@example.org", "password": "x", "role": "admin"}}
+    with pytest.raises(bootstrap.BeszelTaken, match="schon eingerichtet"):
+        run(fake)
+    assert "POST /api/beszel/create-user" not in fake.calls
+
+
 def test_load_prefers_environment(dirs):
     (dirs / "bootstrap" / "healthchecks.json").write_text(json.dumps({"api_key": "hcw_file", "ping_key": "pk"}))
     creds = bootstrap.load({"HC_API_KEY": "hcw_env"})
@@ -210,3 +237,15 @@ def test_private_file_mode(tmp_path):
     p = tmp_path / "beszel.json"
     bootstrap._write_private(p, {"user": "a"})
     assert p.stat().st_mode & 0o777 == 0o600 and json.loads(p.read_text()) == {"user": "a"}
+
+
+def test_personal_user_gets_admin_role(dirs, monkeypatch):
+    fake = FakeBeszel()
+    orig = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: orig(transport=httpx.MockTransport(fake.handler), **kw))
+    asyncio.run(bootstrap.ensure_personal_user("http://beszel", "admin@example.org", "su-pass", "Du@Example.org", "pw-123456789"))
+    u = next(u for u in fake.users.values() if u["email"] == "du@example.org")
+    assert u["role"] == "admin" and u["password"] == "pw-123456789"
+    # zweiter Lauf (z. B. neues Passwort) ändert den vorhandenen Benutzer statt einen zweiten anzulegen
+    asyncio.run(bootstrap.ensure_personal_user("http://beszel", "admin@example.org", "su-pass", "du@example.org", "neu-123456789"))
+    assert [u["password"] for u in fake.users.values() if u["email"] == "du@example.org"] == ["neu-123456789"]
