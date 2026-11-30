@@ -42,8 +42,11 @@ def _hhmm(value) -> str:
 def load() -> dict:
     """checks.yaml lesen. Einzelne fehlerhafte Einträge werden übersprungen und in cfg["_problems"] gemeldet,
     statt die ganze Datei (und damit jeden Abruf) scheitern zu lassen."""
-    with CHECKS_FILE.open(encoding="utf-8") as fh:
-        raw = yaml.safe_load(fh) or {}
+    try:
+        with CHECKS_FILE.open(encoding="utf-8") as fh:
+            raw = yaml.safe_load(fh) or {}
+    except FileNotFoundError:  # Checks-as-Code ist optional: ohne Datei nur Jobs aus der Oberfläche
+        raw = {}
     if not isinstance(raw, dict):
         raise ValueError("checks.yaml: oberste Ebene muss settings/hosts/checks enthalten")
     problems: list[str] = []

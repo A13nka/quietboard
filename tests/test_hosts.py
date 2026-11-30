@@ -1,7 +1,6 @@
 """Shell-Helfer auf den Hosts und bei der Installation (laufen mit bash, ohne Netz nach außen)."""
 
 import http.server
-import shutil
 import subprocess
 import threading
 from pathlib import Path
@@ -73,19 +72,6 @@ def test_hc_run_reports_start_and_exit_code(ping_server, tmp_path):
     assert paths[0].startswith("/ping/k3y/x-job/start?rid=")
     assert paths[1].startswith("/ping/k3y/x-job/2?rid=")
     assert "zeile1" in got[1][1] and "[hc] exit 2, " in got[1][1]
-
-
-def test_generate_env_without_trailing_newline(tmp_path):
-    if not shutil.which("openssl"):
-        pytest.skip("openssl fehlt")
-    for f in ("generate-env.sh", ".env.example"):
-        shutil.copy(ROOT / f, tmp_path / f)
-    (tmp_path / ".env").write_text("ADMIN_EMAIL=a@example.org\nHC_SECRET_KEY=behalten")  # ohne Umbruch am Ende
-    out = subprocess.run(["bash", str(tmp_path / "generate-env.sh")], capture_output=True, text=True, timeout=60)
-    assert out.returncode == 0, out.stderr
-    lines = (tmp_path / ".env").read_text().splitlines()
-    assert "HC_SECRET_KEY=behalten" in lines
-    assert any(ln.startswith("INGEST_TOKEN=") and len(ln) > len("INGEST_TOKEN=") for ln in lines)
 
 
 UPGRADE = ROOT / "hosts" / "upgrade-host.sh"

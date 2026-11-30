@@ -13,6 +13,11 @@ from collections.abc import Callable
 LANGUAGES = ("de", "en")
 
 EN = {
+    "Healthchecks nicht erreichbar: {err}": "Healthchecks not reachable: {err}",
+    "Healthchecks lehnt den Zugang ab (HTTP {code})": "Healthchecks rejects the access (HTTP {code})",
+    "Einrichtung nicht ablegbar: {err}": "Could not store the setup: {err}",
+    "Beszel lehnt die Anmeldung ab oder ist nicht erreichbar: {err}": "Beszel rejects the login or is not reachable: {err}",
+    "Beszel: {err}": "Beszel: {err}",
     "{name} ausgefallen": "{name} is down",
     "Kein Ping zur erwarteten Zeit oder Fehler gemeldet.": "No ping at the expected time, or a failure was reported.",
     "{name} wieder OK": "{name} is OK again",

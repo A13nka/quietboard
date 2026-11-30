@@ -8,7 +8,7 @@ PY    := $(VENV)/bin/python
 export PYTHONPYCACHEPREFIX := $(CACHE)/pycache
 export RUFF_CACHE_DIR      := $(CACHE)/ruff
 
-.PHONY: help setup env notices configs dist release dev dev-fakehost down logs test lint check-private e2e screenshots
+.PHONY: help setup env notices dist release dev dev-fakehost down logs test lint check-private e2e e2e-empty screenshots
 
 help:   ## Diese Übersicht
 	@grep -hE '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-15s %s\n", $$1, $$2}'
@@ -19,10 +19,11 @@ setup:  ## venv + Entwicklungswerkzeuge + pre-commit (pro Rechner einmal)
 	$(VENV)/bin/pre-commit install
 	@echo "fertig – weiter mit: make dev"
 
-env:    ## .env anlegen und Secrets erzeugen (nur lokal, nie committen)
-	./generate-env.sh
+env:    ## .env anlegen und Entwicklungs-Secrets erzeugen (nur lokal, nie committen)
+	@[ -f .env ] || { cp .env.example .env && chmod 600 .env && echo ".env angelegt"; }
+	@for kv in "HC_SECRET_KEY=$$(openssl rand -hex 32)" "BESZEL_ADMIN_PASSWORD=$$(openssl rand -hex 16)" "INGEST_TOKEN=$$(openssl rand -hex 24)"; do \
+	  k=$${kv%%=*}; grep -qE "^$$k=.+" .env || { sed -i.bak "/^$$k=$$/d" .env && rm -f .env.bak && echo "$$kv" >> .env; }; done
 	@grep -q '^BIND_ADDR=' .env || echo 'BIND_ADDR=127.0.0.1' >> .env
-	@grep -qE '^ADMIN_EMAIL=.+' .env || { sed -i.bak '/^ADMIN_EMAIL=$$/d' .env && rm -f .env.bak && echo 'ADMIN_EMAIL=admin@example.org' >> .env; }
 
 dev: env  ## App lokal mit Beispieldaten starten → http://localhost:8088
 	$(DEV) up -d --build
@@ -46,16 +47,13 @@ test:   ## Unit- und API-Tests
 lint:   ## ruff + shellcheck (per Docker, feste Version)
 	$(VENV)/bin/ruff check .
 	$(VENV)/bin/ruff format --check .
-	docker run --rm -e LANG=C.UTF-8 -v "$(CURDIR):/mnt" -w /mnt koalaman/shellcheck:v0.11.0 install.sh hosts/*.sh hosts/hc hosts/updates-report generate-env.sh dev/fakehost/run.sh scripts/*.sh $(wildcard deploy/*/*.sh)
+	docker run --rm -e LANG=C.UTF-8 -v "$(CURDIR):/mnt" -w /mnt koalaman/shellcheck:v0.11.0 install.sh hosts/*.sh hosts/hc hosts/updates-report dev/fakehost/run.sh scripts/*.sh $(wildcard deploy/*/*.sh)
 
 check-private: ## persönliche Werte (.private-patterns, nicht im Repo) im Repo suchen
 	@scripts/check-private.sh
 
 notices: ## THIRD_PARTY_NOTICES.md neu erzeugen (vor jedem Release)
 	scripts/gen-notices.sh
-
-configs: ## Skripte aus bootstrap/ in compose.yaml einbetten
-	python3 scripts/sync_compose_configs.py
 
 dist:   ## Release-Dateien lokal bauen: make dist VERSION=0.1.0 (Paket, install.sh, compose.yaml, SHA256SUMS)
 	scripts/make-dist.sh $(VERSION)
@@ -68,6 +66,9 @@ screenshots: ## README-Screenshots aus dem laufenden Demo-Modus (make dev) neu e
 
 e2e:    ## frische Installation in Wegwerf-Projekt hochfahren und prüfen (wie CI)
 	scripts/e2e.sh
+
+e2e-empty: ## End-to-End ohne Secrets: Assistent erzeugt sie, Beszel ohne Passwort beim ersten Start
+	scripts/e2e-empty-secrets.sh
 
 # Optionale, nicht veröffentlichte Ziele (z. B. eigene Testumgebung)
 -include deploy/*/local.mk

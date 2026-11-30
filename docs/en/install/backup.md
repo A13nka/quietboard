@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | `.env` | `~/quietboard/.env` | all secrets and settings |
 | `config/` | `~/quietboard/config/` | `checks.yaml` |
-| Volumes | `quietboard_status-data`, `quietboard_healthchecks-data`, `quietboard_beszel-data`, `quietboard_bootstrap` (+ `quietboard_signal-data`) | accounts, checks, history, credentials |
+| Volumes | `quietboard_status-data`, `quietboard_healthchecks-data`, `quietboard_beszel-data`, `quietboard_bootstrap` (only up to v0.9.4) (+ `quietboard_signal-data`) | accounts, checks, history, credentials |
 
 Tip: *System → Configuration (YAML) → Export* additionally saves all jobs and host settings as a readable file.
 
@@ -38,7 +38,7 @@ off-site and been checked.
 
 ## Restore / move to a new server
 
-1. Run `install.sh` once on the new server (creates folders and volumes), then `docker compose down`.
+1. Put `compose.yaml` into the folder on the new server and run `docker compose create` once (creates the volumes, starts nothing).
 2. Copy back `.env`, `checks.yaml` and – if present – `compose.override.yaml`, restore the volumes. Each archive is
    checked first, only then the volume is emptied:
    ```bash

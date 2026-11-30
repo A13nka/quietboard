@@ -229,6 +229,11 @@ class Store:
         keep = _token_hash(keep_session) if keep_session else ""
         self._x("DELETE FROM sessions WHERE user_id=? AND token_hash<>?", (uid, keep))
 
+    def check_own_password(self, uid: int, password: str) -> bool:
+        """Passwort des Kontos prüfen, ohne anzumelden (z. B. Einrichtungsassistent: gleicher Login für die Motoren)."""
+        rows = self._q("SELECT pw_hash FROM users WHERE id=?", (uid,))
+        return isinstance(password, str) and len(password) <= MAX_PASSWORD and bool(rows) and verify_password(password, rows[0]["pw_hash"])
+
     def set_password(self, uid: int, new: str) -> None:
         """Admin setzt ein Passwort zurück (oder CLI)."""
         check_password_rules(new)

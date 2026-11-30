@@ -63,7 +63,7 @@ jobs:
       packages: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Installationspaket, install.sh, compose.yaml (auf diese Version festgelegt)
+      - name: Installationspaket, compose.yaml, env.example, install.sh (auf diese Version festgelegt)
         run: scripts/make-dist.sh "${GITHUB_REF_NAME}"
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -94,13 +94,23 @@ jobs:
 
           ## Installation
 
-          Server (Debian/Ubuntu mit Docker), genau diese Version:
+          Server (Linux mit Docker und Compose), genau diese Version:
 
           \`\`\`bash
-          curl -fsSL https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/install.sh | ADMIN_EMAIL=du@example.org bash
+          mkdir quietboard && cd quietboard
+          wget https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/compose.yaml
+          wget -O .env https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/env.example
+          nano .env              # die drei Secrets eintragen – jede Zeile nennt den Befehl dazu
+          docker compose up -d
+          docker compose logs status | grep Einrichtungscode
           \`\`\`
 
-          Oder \`quietboard-${GITHUB_REF_NAME}.tar.gz\` entpacken und \`ADMIN_EMAIL=… ./install.sh\` ausführen.
+          Oder mit dem optionalen Installer (trägt die Server-IP ein, zeigt Adressen und Einrichtungscode):
+          \`curl -fsSL https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/install.sh | bash\`
+
+          Danach im Browser den Einrichtungsassistenten durchlaufen (Einrichtungscode aus dem Log).
+
+          Update einer bestehenden Installation: siehe Abschnitt „Hinweis zum Update“ oben bzw. Doku „Aktualisieren“.
 
           ## Images
 

@@ -2,9 +2,41 @@
 
 Alle nennenswerten Änderungen. Versionen folgen [Semantic Versioning](https://semver.org/lang/de/);
 Releases entstehen mit `make release VERSION=X.Y.Z`: Image-Tags `vX.Y.Z`, `vX.Y`, `vX`, `latest` und ein GitHub-Release
-mit Quellcode, Installationspaket, `install.sh`, `compose.yaml`, SBOM und Prüfsummen.
+mit Quellcode, Installationspaket, `compose.yaml`, `env.example`, `install.sh`, SBOM und Prüfsummen.
 
 ## Unveröffentlicht
+
+### Fünf Dienste, Einrichtung über den Assistenten
+- `compose.yaml` enthält genau fünf Dienste: `status`, `healthchecks`, `beszel`, `signal-api` (Profil `signal`),
+  `cloudflared` (Profil `tunnel`). `healthchecks-init`, `beszel-init` und die eingebetteten Skripte entfallen; jeder
+  Dienst ist so eingerichtet, wie seine eigene Doku es vorsieht.
+- Pflicht in `.env` sind drei Secrets: `HC_SECRET_KEY`, `BESZEL_ADMIN_PASSWORD`, `VAPID_PRIVATE_KEY` (`.env.example`
+  nennt zu jedem den Befehl). Eine Mail-Adresse ist nicht mehr nötig. Fehlt ein Wert, startet die App trotzdem und
+  sagt im Log, auf der Seite für das erste Konto und im Assistenten, welcher fehlt und wie man ihn erzeugt. Nach dem
+  Anmelden zeigt der Assistent fertig erzeugte Zeilen zum Kopieren in `.env` – `openssl` ist dafür nicht nötig.
+- **Einrichtungsassistent** (System → Einrichtung): Konto · Grundlagen (.env, Rechte) · Healthchecks · Beszel ·
+  Benachrichtigungen · erster Host, jeder Schritt geprüft. Healthchecks legt die App über ein Startskript an (Admin mit
+  Mail und Passwort des Kontos, Projekt, Keys – Healthchecks bekommt nur Hashes); bis dahin wartet Healthchecks.
+  Beszel legt seinen Superuser selbst an (`USER_EMAIL`/`USER_PASSWORD`); dein persönlicher Login kommt aus dem
+  Assistenten. Laufen Healthchecks oder Beszel woanders, trägt man Adresse und Zugang im Assistenten ein.
+- Daten wahlweise in eigenen Ordnern: `STATUS_DATA`, `HC_DATA`, `BESZEL_DATA`, `SIGNAL_DATA` in `.env`. Ist der Ordner
+  der App nicht beschreibbar, zeigt sie Ursache und Befehl statt abzubrechen; Healthchecks meldet falsche Rechte im Log.
+- `install.sh` bleibt als optionaler Weg: erzeugt die Secrets, trägt die Server-IP und `HC_ALLOWED_HOSTS` ein, warnt
+  bei öffentlicher IP ohne `BIND_ADDR`, legt mit `QB_DATA_DIR` die Ordner mit den richtigen Rechten an. `generate-env.sh`
+  entfällt.
+- Fehlt `config/checks.yaml`, gilt eine leere Konfiguration statt einer Fehlermeldung. Links zu Healthchecks und
+  Beszel nutzen ohne eingetragene Adresse die, unter der die App geöffnet wurde.
+
+### Behoben
+- Mit `QB_DATA_DIR` legten Installer und Doku den Signal-Ordner als root an; `signal-api` 0.101 läuft als UID 1000 und
+  konnte dort nicht schreiben.
+
+### Hinweis zum Update
+- Neue `compose.yaml` laden. `.env` bleibt gültig (`ADMIN_EMAIL`, `ADMIN_PASSWORD`, `HC_SECRET_KEY` gelten weiter).
+  Die Healthchecks-Keys müssen jetzt in `.env` stehen: `install.sh` übernimmt sie aus dem Volume `bootstrap`, von Hand
+  ein Befehl aus der Doku (Aktualisieren). Dann `docker compose pull && docker compose up -d --remove-orphans`.
+- `HC_EXTRA_HOSTS` entfällt; `HC_ALLOWED_HOSTS` (Standard `*`) ersetzt es. Der Zweitname `status-app` kommt bei Bedarf
+  über `compose.override.yaml` (Doku: Übernahme).
 
 ## 0.9.2 – 2026-11-27
 

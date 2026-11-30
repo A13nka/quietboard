@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | `.env` | `~/quietboard/.env` | alle Secrets und Einstellungen |
 | `config/` | `~/quietboard/config/` | `checks.yaml` |
-| Volumes | `quietboard_status-data`, `quietboard_healthchecks-data`, `quietboard_beszel-data`, `quietboard_bootstrap` (+ `quietboard_signal-data`) | Konten, Checks, Verlauf, Zugänge |
+| Volumes | `quietboard_status-data`, `quietboard_healthchecks-data`, `quietboard_beszel-data`, `quietboard_bootstrap` (nur bis v0.9.4) (+ `quietboard_signal-data`) | Konten, Checks, Verlauf, Zugänge |
 
 ## Sichern
 
@@ -36,7 +36,7 @@ außer Haus angekommen und geprüft ist.
 
 ## Wiederherstellen / Umzug auf einen neuen Server
 
-1. Auf dem neuen Server einmal `install.sh` ausführen (legt Ordner und Volumes an), dann `docker compose down`.
+1. Auf dem neuen Server `compose.yaml` in den Ordner legen und einmal `docker compose create` ausführen (legt die Volumes an, startet nichts).
 2. `.env`, `checks.yaml` und – falls vorhanden – `compose.override.yaml` zurückkopieren, Volumes zurückspielen.
    Jedes Archiv wird erst geprüft, dann das Volume geleert:
    ```bash

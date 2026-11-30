@@ -1,7 +1,7 @@
 # FAQ and troubleshooting
 
 **The app shows “Source unavailable: healthchecks” or “beszel”.**
-`docker compose ps` – are all services running? `docker compose logs healthchecks-init beszel-init status` shows the setup. Shortly after a restart the message is normal; it disappears with the next poll.
+`docker compose ps` – are all services running? `docker compose logs healthchecks status` shows the setup; System → Setup shows the state of every step. Shortly after a restart the message is normal; it disappears with the next poll.
 
 **Where do I find the setup code?**
 `docker compose logs status | grep Einrichtungscode`. Once an account exists there is no code any more – then use the [emergency CLI](accounts.md#forgot-password-admin-locked-out).
@@ -13,7 +13,7 @@ On the host: `systemctl status beszel-agent` or `docker logs beszel-agent`. Does
 macOS requires the “Local Network” permission for apps that reach devices in your LAN: *System Settings → Privacy & Security → Local Network → Google Chrome* on, then restart Chrome.
 
 **Healthchecks answers “Bad Request (400)”.**
-The address used is not in `HC_PUBLIC_URL`/`HC_PING_ENDPOINT`. Allow more names with `HC_EXTRA_HOSTS=name1,name2` in `.env` – or adjust the addresses – and `docker compose up -d`.
+The address used is not in `HC_PUBLIC_URL`/`HC_PING_ENDPOINT`. Add the names to `HC_ALLOWED_HOSTS` in `.env` (or use `*`) – or adjust the addresses – and `docker compose up -d`.
 
 **Push notifications cannot be enabled.**
 Web Push needs HTTPS. On the iPhone also the installed app (Add to Home Screen) – it does not work in a normal Safari tab.

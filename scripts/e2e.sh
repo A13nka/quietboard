@@ -1,24 +1,39 @@
 #!/usr/bin/env bash
-# End-to-End: frische Installation in einem Wegwerf-Compose-Projekt (eigene Volumes, andere Ports).
-# Prüft die Machbarkeitstests aus Phase 0:
-#   1. healthchecks-init + beszel-init richten beide Motoren ohne GUI ein
-#   2. Checks aus checks.yaml landen per hc_sync in Healthchecks und erscheinen in der App
-#   3. ein Beszel-Agent meldet sich nur mit dem Universal-Token aus der App an
-#   4. ein zweiter Start ändert keine Zugänge
-# Phase 1: Einrichtungscode → Admin-Konto, Anmeldung per Cookie, Rechte des Betrachters, Mail über Mailpit.
+# End-to-End: frische Installation wie bei Nutzern – eigener Ordner mit compose.yaml und .env (drei Secrets),
+# docker compose up, dann der Einrichtungsassistent per API. Eigenes Compose-Projekt, eigene Volumes und Ports.
+# Prüft u. a.:
+#   1. Healthchecks wartet bis zur Einrichtung im Assistenten, danach Login mit Mail/Passwort des Kontos
+#   2. Beszel richtet die App mit dem Superuser aus .env ein; persönlicher Login aus dem Assistenten
+#   3. Checks aus checks.yaml per hc_sync, Beszel-Agent nur mit dem Universal-Token aus der App
+#   4. ein zweiter Start ändert keine Zugänge; Keys in .env (Übernahme); fehlendes Secret wird gemeldet
 # Läuft lokal (make e2e) und in der CI. Räumt am Ende alles ab.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export COMPOSE_PROJECT_NAME=quietboard-e2e
-export STATUS_PORT=18088 HC_PORT=18000 BESZEL_PORT=18090 BIND_ADDR=127.0.0.1
-export STATUS_IMAGE=${STATUS_IMAGE:-quietboard:e2e}
-export TZ=UTC MAILPIT_PORT=18025 POLL_SECONDS=5 CHECKS_FILE=/config/checks.example.yaml
-export ADMIN_EMAIL=admin@example.org
-ADMIN_PASSWORD=$(openssl rand -hex 16)
-HC_SECRET_KEY=$(openssl rand -hex 32)
+STATUS_PORT=18088 HC_PORT=18000 BESZEL_PORT=18090 MAILPIT_PORT=18025
+STATUS_IMAGE=${STATUS_IMAGE:-quietboard:e2e}
+W=$(mktemp -d)
+cp compose.yaml dev/compose.test.yaml "$W/"
+mkdir -p "$W/config" && cp config/checks.example.yaml "$W/config/"
 INGEST_TOKEN=$(openssl rand -hex 24)
-export ADMIN_PASSWORD HC_SECRET_KEY INGEST_TOKEN
-C=(docker compose -f compose.yaml -f dev/compose.test.yaml --env-file /dev/null)
+VAPID=$(openssl ecparam -name prime256v1 -genkey -noout -outform DER 2>/dev/null | tail -c +8 | head -c 32 | base64 | tr '+/' '-_' | tr -d '=\n')
+cat > "$W/.env" <<EOF
+HC_SECRET_KEY=$(openssl rand -hex 32)
+BESZEL_ADMIN_PASSWORD=$(openssl rand -hex 16)
+VAPID_PRIVATE_KEY=$VAPID
+INGEST_TOKEN=$INGEST_TOKEN
+STATUS_IMAGE=$STATUS_IMAGE
+STATUS_PORT=$STATUS_PORT
+HC_PORT=$HC_PORT
+BESZEL_PORT=$BESZEL_PORT
+MAILPIT_PORT=$MAILPIT_PORT
+BIND_ADDR=127.0.0.1
+HC_ALLOWED_HOSTS=healthchecks,localhost,127.0.0.1
+TZ=UTC
+POLL_SECONDS=5
+CHECKS_FILE=/config/checks.example.yaml
+EOF
+C=(docker compose --project-directory "$W" -f "$W/compose.yaml" -f "$W/compose.test.yaml")
 JAR=$(mktemp)
 PW=e2e-admin-passwort-123
 S="http://127.0.0.1:$STATUS_PORT"
@@ -27,12 +42,14 @@ AGENT=quietboard-e2e-agent
 cleanup() {
   docker rm -f "$AGENT" >/dev/null 2>&1 || true
   "${C[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
-  rm -f "$JAR"
+  rm -rf "$JAR" "$W"
 }
 trap cleanup EXIT
 fail() { echo "FEHLER: $*" >&2; "${C[@]}" logs --tail 40 >&2 || true; exit 1; }
 # Prüft den App-Zustand mit einem Python-Ausdruck über d (= /api/state); Exitcode 0, wenn wahr
 state_ok() { curl -fsS -b "$JAR" "$S/api/state" | python3 -c "import json,sys; d=json.load(sys.stdin); sys.exit(0 if ($1) else 1)"; }
+# Wie state_ok, aber über die Schritte des Assistenten: s = {id: schritt}
+setup_ok() { curl -fsS -b "$JAR" "$S/api/setup" | python3 -c "import json,sys; s={x['id']: x for x in json.load(sys.stdin)['steps']}; sys.exit(0 if ($1) else 1)"; }
 wait_until() { # <beschreibung> <sekunden> <befehl...>
   local what=$1 secs=$2; shift 2
   for _ in $(seq 1 "$secs"); do "$@" >/dev/null 2>&1 && { echo "ok   $what"; return 0; }; sleep 1; done
@@ -43,15 +60,18 @@ expect() { # <beschreibung> <befehl...>  – einmalige Prüfung
   if "$@" >/dev/null 2>&1; then echo "ok   $what"; else fail "$what"; fi
 }
 secrets_sum() {
-  "${C[@]}" exec -T status sh -c 'cat /bootstrap/healthchecks.json /data/beszel.json' | sha256sum | cut -c1-16
+  "${C[@]}" exec -T status sh -c 'cat /data/healthchecks.json /data/beszel.json' | sha256sum | cut -c1-16
 }
+hckey() { "${C[@]}" exec -T status python -c "import json; print(json.load(open('/data/healthchecks.json'))['$1'])"; }
 
 [ "$STATUS_IMAGE" = "quietboard:e2e" ] && docker build -q -t quietboard:e2e . >/dev/null
 "${C[@]}" up -d --quiet-pull >/dev/null 2>&1 || fail "docker compose up"
 
-wait_until "Healthchecks erreichbar"       90 curl -fsS -o /dev/null "http://127.0.0.1:$HC_PORT/api/v3/status/"
-wait_until "Beszel erreichbar"             90 curl -fsS -o /dev/null "http://127.0.0.1:$BESZEL_PORT/api/health"
 wait_until "App erreichbar"                90 curl -fsS -o /dev/null "$S/healthz"
+wait_until "Beszel erreichbar"             90 curl -fsS -o /dev/null "http://127.0.0.1:$BESZEL_PORT/api/health"
+wait_until "Healthchecks wartet auf die Einrichtung" 60 sh -c "${C[*]} logs healthchecks 2>&1 | grep -q 'warte auf die Einrichtung'"
+expect "Healthchecks antwortet vor der Einrichtung noch nicht" sh -c "! curl -fsS -m 3 -o /dev/null http://127.0.0.1:$HC_PORT/api/v3/status/"
+expect "Keine fehlenden Pflichtwerte" sh -c "curl -fsS $S/api/auth/state | python3 -c \"import json,sys; sys.exit(json.load(sys.stdin)['problems'] != [])\""
 
 # Konten: ohne Anmeldung nichts sehen, Einrichtungscode aus dem Log, Admin anlegen
 expect "Ohne Anmeldung: /api/state 401" test "$(curl -s -o /dev/null -w '%{http_code}' "$S/api/state")" = 401
@@ -62,6 +82,18 @@ expect "Falscher Code abgelehnt" test "$(curl -s -o /dev/null -w '%{http_code}' 
 expect "Admin-Konto mit Code angelegt" curl -fsS -c "$JAR" -H 'Content-Type: application/json' -d '{"code":"'"$code"'","email":"admin@example.org","password":"'"$PW"'"}' "$S/api/auth/setup"
 expect "Mit Sitzung: /api/state 200" curl -fsS -o /dev/null -b "$JAR" "$S/api/state"
 H=(-b "$JAR" -H "Origin: $S" -H 'Content-Type: application/json')
+
+echo "== Einrichtungsassistent"
+expect "Assistent: Grundlagen ok, Healthchecks lokal gefunden, noch offen" setup_ok 's["basics"]["ok"] and s["healthchecks"]["found"] and not s["healthchecks"]["ok"]'
+wait_until "Assistent: Beszel mit dem Superuser aus .env verbunden" 60 setup_ok 's["beszel"]["ok"]'
+expect "Falsches Passwort abgelehnt" test "$(curl -s -o /dev/null -w '%{http_code}' "${H[@]}" -d '{"mode":"local","password":"falsch-falsch-falsch"}' "$S/api/setup/healthchecks")" = 400
+expect "Healthchecks einrichten angestoßen" curl -fsS -o /dev/null "${H[@]}" -d '{"mode":"local","password":"'"$PW"'"}' "$S/api/setup/healthchecks"
+wait_until "Healthchecks eingerichtet und gestartet" 150 setup_ok 's["healthchecks"]["ok"]'
+expect "Einrichtungsdaten wieder entfernt" sh -c "! ${C[*]} exec -T status test -e /healthchecks-setup/setup.json"
+expect "Login in Healthchecks mit Mail und Passwort des Kontos" sh -c "${C[*]} exec -T healthchecks sh -c 'cd /opt/healthchecks && ./manage.py shell -v 0 -c \"from django.contrib.auth.models import User; print(User.objects.get(email=\\\"admin@example.org\\\").check_password(\\\"$PW\\\"))\"' | grep -qx True"
+expect "Persönlicher Login in Beszel angelegt" curl -fsS -o /dev/null "${H[@]}" -d '{"mode":"local","password":"'"$PW"'"}' "$S/api/setup/beszel"
+expect "Login in Beszel mit Mail und Passwort des Kontos" curl -fsS -o /dev/null -X POST "http://127.0.0.1:$BESZEL_PORT/api/collections/users/auth-with-password" \
+  -H 'Content-Type: application/json' -d '{"identity":"admin@example.org","password":"'"$PW"'"}'
 wait_until "Motoren ohne GUI eingerichtet" 90 state_ok 'not ({"healthchecks", "beszel"} & set(d["errors"]))'
 code=$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: evil.example' "http://127.0.0.1:$HC_PORT/api/v3/status/")
 expect "Healthchecks lehnt fremde Host-Header ab ($code)" test "$code" = 400
@@ -139,7 +171,7 @@ expect "Neue Installation: Job-Alarme über QuietBoard" sh -c "curl -fsS -b '$JA
 wait_until "Lebenszeichen quietboard/app angelegt und grün" 30 sh -c "curl -fsS -b '$JAR' '$S/api/system' | python3 -c \"import json,sys; h=json.load(sys.stdin)['heartbeat']; sys.exit(not (h and h['status']=='up'))\""
 expect "Lebenszeichen nicht unter den Jobs" state_ok "not any(c['name']=='quietboard/app' for c in d['checks'])"
 expect "Job e2e/fail anlegen" curl -fsS -o /dev/null "${H[@]}" -d '{"host":"e2e","job":"fail","mode":"period","period":"1d","grace":"1h","prio":"normal"}' "$S/api/checks"
-pk=$("${C[@]}" exec -T status python -c 'import json; print(json.load(open("/bootstrap/healthchecks.json"))["ping_key"])')
+pk=$(hckey ping_key)
 curl -fsS -o /dev/null --data-binary $'sichern …\nFatal: Ziel nicht erreichbar\n[hc] exit 3, 2s' "http://127.0.0.1:$HC_PORT/ping/$pk/e2e-fail/fail"
 mails() { curl -fsS "http://127.0.0.1:$MAILPIT_PORT/api/v1/messages" | python3 -c "import json,sys; m=json.load(sys.stdin)['messages']; sys.exit(not any(\"$1\" in x['Subject'] and \"$2\" in x['Snippet'] for x in m))"; }
 wait_until "Ausfall-Mail mit Exitcode und Logzeile" 30 mails "e2e/fail fehlgeschlagen" "Exitcode 3"
@@ -162,17 +194,27 @@ before=$(secrets_sum)
 "${C[@]}" up -d --force-recreate >/dev/null 2>&1
 wait_until "App nach Neustart erreichbar" 90 curl -fsS -o /dev/null "$S/healthz"
 expect "Zweiter Start ändert keine Zugänge" test "$(secrets_sum)" = "$before"
+wait_until "Healthchecks startet nach Neustart ohne Warten" 90 curl -fsS -o /dev/null "http://127.0.0.1:$HC_PORT/api/v3/status/"
 wait_until "Nach Neustart beide Motoren verbunden" 60 state_ok 'not d["errors"] and d["checks"] and d["hosts"]'
 expect "Sitzung übersteht den Neustart" curl -fsS -o /dev/null -b "$JAR" "$S/api/state"
 expect "Notfall-CLI listet die Konten" sh -c "${C[*]} exec -T status python -m tools.cli users | grep -q viewer@example.org"
 
-echo "== Übernahme: Keys in .env, Key-Datei fehlt – healthchecks-init ändert nichts"
-key=$("${C[@]}" exec -T status python -c 'import json; print(json.load(open("/bootstrap/healthchecks.json"))["api_key"])')
-ping=$("${C[@]}" exec -T status python -c 'import json; print(json.load(open("/bootstrap/healthchecks.json"))["ping_key"])')
-"${C[@]}" run --rm --no-deps --entrypoint rm healthchecks-init -f /bootstrap/healthchecks.json >/dev/null 2>&1
-expect "healthchecks-init meldet Übernahme" sh -c "${C[*]} run --rm --no-deps -e HC_API_KEY=$key -e HC_PING_KEY=$ping healthchecks-init 2>&1 | grep -q 'keine Änderung'"
-expect "Alter API-Key bleibt gültig" curl -fsS -o /dev/null -H "X-Api-Key: $key" "http://127.0.0.1:$HC_PORT/api/v3/checks/"
-expect "Alias status-app erreichbar (für Tunnel/Webhooks der Vorgänger-App)" "${C[@]}" exec -T healthchecks python -c "import urllib.request; urllib.request.urlopen('http://status-app:8080/healthz', timeout=5)"
+echo "== Übernahme: Keys in .env – die App richtet Healthchecks nicht neu ein"
+key=$(hckey api_key)
+ping=$(hckey ping_key)
+printf 'HC_API_KEY=%s\nHC_PING_KEY=%s\n' "$key" "$ping" >> "$W/.env"
+"${C[@]}" up -d >/dev/null 2>&1 || fail "up mit Keys in .env"
+wait_until "App mit Keys aus .env erreichbar" 90 curl -fsS -o /dev/null "$S/healthz"
+expect "Marke für die Übernahme gesetzt" "${C[@]}" exec -T status test -f /healthchecks-setup/adopt
+wait_until "Assistent: Healthchecks über .env angebunden" 60 setup_ok 's["healthchecks"]["ok"] and s["healthchecks"]["mode"] == "env"'
+expect "Einrichten im Assistenten dann abgelehnt (409)" test "$(curl -s -o /dev/null -w '%{http_code}' "${H[@]}" -d '{"mode":"local","password":"'"$PW"'"}' "$S/api/setup/healthchecks")" = 409
+
+echo "== Fehlendes Secret: App läuft weiter und sagt, was fehlt"
+sed -i.bak '/^VAPID_PRIVATE_KEY=/d' "$W/.env" && rm -f "$W/.env.bak"
+"${C[@]}" up -d status >/dev/null 2>&1 || fail "up ohne VAPID_PRIVATE_KEY"
+wait_until "App läuft ohne VAPID_PRIVATE_KEY" 90 curl -fsS -o /dev/null "$S/healthz"
+expect "Log nennt das fehlende Secret und den Befehl" sh -c "${C[*]} logs status 2>&1 | grep 'VAPID_PRIVATE_KEY fehlt in .env' | grep -q 'app.push genkey'"
+wait_until "Assistent zeigt das fehlende Secret" 30 setup_ok 'not s["basics"]["ok"] and any(p["key"] == "VAPID_PRIVATE_KEY" for p in s["basics"]["problems"])'
 
 docker stats --no-stream --format '{{.Name}}\t{{.MemUsage}}' | grep -E "quietboard-e2e" || true
 echo "E2E bestanden"

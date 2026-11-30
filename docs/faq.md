@@ -1,7 +1,7 @@
 # FAQ und Fehlersuche
 
 **Die App zeigt „Quelle gestört: healthchecks“ oder „beszel“.**
-`docker compose ps` – laufen alle Dienste? `docker compose logs healthchecks-init beszel-init status` zeigt die Einrichtung. Kurz nach einem Neustart ist die Meldung normal, sie verschwindet mit dem nächsten Abruf.
+`docker compose ps` – laufen alle Dienste? `docker compose logs healthchecks status` zeigt die Einrichtung; den Stand jedes Schritts zeigt System → Einrichtung. Kurz nach einem Neustart ist die Meldung normal, sie verschwindet mit dem nächsten Abruf.
 
 **Wo finde ich den Einrichtungscode?**
 `docker compose logs status | grep Einrichtungscode`. Ist schon ein Konto angelegt, gibt es keinen Code mehr – dann [Notfall-CLI](accounts.md#passwort-vergessen-admin-ausgesperrt).
@@ -13,7 +13,7 @@ Auf dem Host: `systemctl status beszel-agent` bzw. `docker logs beszel-agent`. E
 macOS verlangt für Apps, die Geräte im eigenen Netz erreichen, die Berechtigung „Lokales Netzwerk“: *Systemeinstellungen → Datenschutz & Sicherheit → Lokales Netzwerk → Google Chrome* einschalten, Chrome neu starten.
 
 **Healthchecks antwortet mit „Bad Request (400)“.**
-Die aufgerufene Adresse steht nicht in `HC_PUBLIC_URL`/`HC_PING_ENDPOINT`. Weitere Namen mit `HC_EXTRA_HOSTS=name1,name2` in `.env` erlauben – oder die Adressen anpassen – und `docker compose up -d`.
+Die aufgerufene Adresse steht nicht in `HC_PUBLIC_URL`/`HC_PING_ENDPOINT`. Die Namen in `HC_ALLOWED_HOSTS` in `.env` ergänzen (oder `*`) – oder die Adressen anpassen – und `docker compose up -d`.
 
 **Push-Mitteilungen lassen sich nicht aktivieren.**
 Web Push braucht HTTPS. Auf dem iPhone zusätzlich die installierte App (Zum Home-Bildschirm) – im normalen Safari-Tab geht es nicht.

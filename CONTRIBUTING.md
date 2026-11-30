@@ -23,7 +23,7 @@ Guidelines:
 - Code, identifiers and commit messages in English; user-facing texts currently German.
 - No secrets or personal data (domains, IPs, names) in the repository – gitleaks runs in pre-commit and CI.
 - Every container gets a `mem_limit`; upstream images are pinned to exact versions.
-- Scripts in `bootstrap/` are embedded into `compose.yaml` – run `make configs` after changing them.
+- Healthchecks is set up via `app/hcfiles/` (start script and setup, placed by the app into the `healthchecks-setup` volume); `compose.yaml` keeps exactly five services.
 - One topic per pull request; CI (lint, tests, e2e, license check, docs) must be green.
 
 ## Releases

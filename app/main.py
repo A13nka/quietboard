@@ -32,7 +32,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import alerts, auth, bootstrap, config, i18n, push, security
+from . import alerts, auth, bootstrap, config, engines, i18n, push, security
 from . import jobs as jobs_mod
 from .i18n import tr
 from .sources import TAG_RE, _fingerprint, _ver, fetch_pbs, pbs_verify  # noqa: F401 (TAG_RE, _fingerprint: Altnamen)
@@ -41,6 +41,8 @@ log = logging.getLogger("status")
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(message)s")
 
 # ---------------------------------------------------------------- Einstellungen
+# Zugänge zu Diensten, die woanders laufen (Einrichtungsassistent, /data/engines.json) – .env geht vor
+FROM_SETUP = engines.apply_to_environ()
 E = os.getenv
 TZ = ZoneInfo(E("TZ", "UTC"))
 DATA = Path(E("DATA_DIR", "/data"))
@@ -507,7 +509,7 @@ BESZEL_ALERT_DOWN_MIN = int(E("BESZEL_ALERT_DOWN_MIN", "5") or 5)
 
 async def ensure_alerts() -> None:
     """Neue Hosts bekommen Standard-Alarme, Beszel meldet an die App (→ Push, Mail, Signal)."""
-    admin_email, admin_password = E("ADMIN_EMAIL", ""), E("ADMIN_PASSWORD", "")
+    admin_email, admin_password = engines.beszel_admin()
     ids = {h["id"] for h in state["hosts"] if h.get("id")}
     new = ids - bootstrap.alerts_done()
     if not (new and admin_email and admin_password and CREDS.beszel_ready):
@@ -727,12 +729,21 @@ async def ping_heartbeat() -> None:
         log.warning("Lebenszeichen nicht gesendet: %s", exc)
 
 
+SETUP_PENDING = ("Einrichtung ausstehend", "nicht konfiguriert")  # noch nicht eingerichtet: kein Ausfall
+
+
+def source_error(name: str) -> str | None:
+    """Störung einer Quelle – ohne „noch nicht eingerichtet“ (das zeigt der Einrichtungsassistent)."""
+    err = state["errors"].get(name)
+    return None if not err or err.startswith(SETUP_PENDING) else err
+
+
 async def check_source_outage() -> None:
     """Healthchecks oder Beszel länger als SOURCE_ALERT_MIN gestört → einmal melden, bei Rückkehr Entwarnung."""
     track = state.setdefault("error_since", {})
     t = now()
     for name in SOURCES_WATCHED:
-        err = state["errors"].get(name)
+        err = source_error(name)
         entry = track.get(name)
         if err and not entry:
             track[name] = {"since": t.isoformat(timespec="seconds"), "alerted": False}
@@ -873,7 +884,7 @@ def attention() -> list[dict]:
         if ev["prio"] in ("kritisch", "normal") and ev["source"] != "beszel":
             items.append({"level": "warn", "kind": "event", "title": ev["title"], "detail": ev["message"][:300]})
     for name in SOURCES_WATCHED:  # ohne Quelle ist „alles grün“ keine Aussage
-        if state["errors"].get(name):
+        if source_error(name):
             items.insert(
                 0, {"level": "bad", "kind": "source", "title": tr("{q} nicht erreichbar", q=name), "detail": state["errors"][name][:200]}
             )
@@ -986,8 +997,22 @@ async def digest_loop() -> None:
         await asyncio.sleep(30)
 
 
+def log_setup_problems() -> list[dict]:
+    """Fehlende Pflichtwerte und Rechte-Probleme – im Log und im Einrichtungsassistenten."""
+    found = engines.problems()
+    for p in found:
+        log.error("Einrichtung: %s – beheben: %s", p["text"].format(key=p["key"], what=p["what"]), p["fix"])
+    return found
+
+
 @contextlib.asynccontextmanager
 async def lifespan(_app: FastAPI):
+    if not engines.hc_remote():
+        try:
+            engines.write_hc_files()
+        except OSError as exc:
+            log.error("Startskript für Healthchecks nicht ablegbar (%s): %s", engines.SETUP_DIR, exc)
+    log_setup_problems()
     STORE.ensure_setup_code()
     tasks = [asyncio.create_task(poller()), asyncio.create_task(digest_loop())]
     yield
@@ -1273,8 +1298,19 @@ def host_extra(beszel_name: str, gui: dict | None = None) -> dict:
     return {"always_on": g.get("always_on", conf.get("always_on", True)), "links": links, "custom": bool(g)}
 
 
+def engine_links(request: Request) -> dict:
+    """Adressen von Healthchecks und Beszel für Links in der Oberfläche. Ohne HC_PUBLIC_URL/BESZEL_PUBLIC_URL in .env:
+    derselbe Name, unter dem die App gerade geöffnet ist, mit den Standard-Ports."""
+    host = request.url.hostname or "localhost"
+    host = f"[{host}]" if ":" in host else host
+    return {
+        "hc": HC_PUBLIC or f"http://{host}:{E('HC_PORT', '8000')}",
+        "beszel": BESZEL_PUBLIC or f"http://{host}:{E('BESZEL_PORT', '8090')}",
+    }
+
+
 @app.get("/api/state")
-async def api_state(fresh: int = 0):
+async def api_state(request: Request, fresh: int = 0):
     """fresh=1 (Knopf ↻): Daten sofort neu holen statt bis zur nächsten Abfrage zu warten – höchstens alle 10 s."""
     if fresh and not DEMO:
         if time.monotonic() - _last_refresh >= 10:
@@ -1293,7 +1329,7 @@ async def api_state(fresh: int = 0):
         "host_updates": host_updates(),
         "events": events[:40],
         "errors": state["errors"],
-        "links": {"hc": HC_PUBLIC, "beszel": BESZEL_PUBLIC},
+        "links": engine_links(request),
     }
 
 
@@ -1325,6 +1361,12 @@ def ping_base(base: str) -> str:
         return p
     if p:
         log.warning("HC_PING_ENDPOINT zeigt auf localhost – Hosts bekommen stattdessen die Adresse der App (Port 8000)")
+    host = urlparse(base).hostname or ""
+    allowed = [h.strip().lower() for h in E("HC_ALLOWED_HOSTS", "").split(",") if h.strip()]
+    if allowed and "*" not in allowed and host.lower() not in allowed and not WARNINGS.get("hc_name"):
+        # Healthchecks nimmt nur Namen aus HC_ALLOWED_HOSTS an – Pings unter diesem Namen gingen ins Leere
+        WARNINGS["hc_name"] = host
+        log.warning("App über %s geöffnet, Healthchecks nimmt diesen Namen aber nicht an: in HC_ALLOWED_HOSTS ergänzen", host)
     return f"{urlparse(base).scheme}://{urlparse(base).hostname}:8000/ping"
 
 
@@ -1746,7 +1788,11 @@ async def auth_state(request: Request):
         user = {"id": 0, "email": "ohne-anmeldung", "role": "admin", "via": "none"}
     else:
         user = _access_user(request) or STORE.session_user(request.cookies.get(SESSION_COOKIE))
-    return {"setup_needed": not STORE.has_users(), "user": _public_user(user), "site": SITE_NAME}
+    setup_needed = not STORE.has_users()
+    out = {"setup_needed": setup_needed, "user": _public_user(user), "site": SITE_NAME}
+    if setup_needed:  # nur vor dem ersten Konto: was in .env noch fehlt (Namen, keine Werte)
+        out["problems"] = [{"key": p["key"], "text": p["text"], "what": p["what"], "fix": p["fix"]} for p in engines.problems()]
+    return out
 
 
 @app.post("/api/auth/setup")
@@ -2028,15 +2074,16 @@ async def notify_test(request: Request):
 
 
 @app.get("/api/system")
-async def system_info():
+async def system_info(request: Request):
     hc_err, bz_err = state["errors"].get("healthchecks"), state["errors"].get("beszel")
+    links = engine_links(request)
     return {
         "version": APP_VERSION,
         "generated": state["generated"],
         "engines": {
             "app": {"ok": state["generated"] is not None, "detail": "läuft"},
-            "healthchecks": {"ok": not hc_err, "detail": hc_err or f"{len(state['checks'])} Checks", "url": HC_PUBLIC},
-            "beszel": {"ok": not bz_err, "detail": bz_err or f"{len(state['hosts'])} Hosts", "url": BESZEL_PUBLIC},
+            "healthchecks": {"ok": not hc_err, "detail": hc_err or f"{len(state['checks'])} Checks", "url": links["hc"]},
+            "beszel": {"ok": not bz_err, "detail": bz_err or f"{len(state['hosts'])} Hosts", "url": links["beszel"]},
         },
         "push_devices": len(push_subs),
         "warnings": WARNINGS,
@@ -2081,7 +2128,7 @@ async def host_delete(name: str, request: Request):
     removed = False
     if not DEMO:
         try:
-            removed = await bootstrap.delete_beszel_system(BESZEL_URL, E("ADMIN_EMAIL", ""), E("ADMIN_PASSWORD", ""), name)
+            removed = await bootstrap.delete_beszel_system(BESZEL_URL, *engines.beszel_admin(), name)
         except Exception as exc:
             raise HTTPException(502, f"Beszel: {type(exc).__name__}") from None
     for key in [k for k, u in updates.items() if u["host"] == name]:
@@ -2099,7 +2146,7 @@ async def host_delete(name: str, request: Request):
 @app.get("/api/hosts/install-command")
 async def host_install_command(request: Request):
     """Der eine Befehl für "Host hinzufügen" – nur für Admins. Solange das gemeinsame Token erlaubt ist, enthält er
-    dieses (gleicher Befehl wie von install.sh); sonst ein Installer-Token, das nach 1 h abläuft.
+    dieses; sonst ein Installer-Token, das nach 1 h abläuft.
     In beiden Fällen holt sich der Host bei der Installation sein eigenes Melde-Token."""
     me = require_admin(request)
     if not (CREDS.hc_ping_key and CREDS.agent_token and CREDS.hub_key):
@@ -2113,6 +2160,211 @@ async def host_install_command(request: Request):
         expires = dt.datetime.fromtimestamp(exp, TZ).isoformat(timespec="seconds")
     cmd = f'curl -fsSL -H "Authorization: Bearer {token}" {base}/api/install/host.sh | bash'
     return {"command": cmd, "base": base, "expires": expires}
+
+
+# ---------------------------------------------------------------- Einrichtungsassistent
+# Schritte: Konto · Grundlagen (.env, Rechte) · Healthchecks · Beszel · Benachrichtigungen (optional) · erster Host.
+# Lokale Dienste richtet die App ein (app/engines.py), für Dienste woanders gibt man Adresse und Zugang ein.
+SETUP_TASKS: dict = {}  # "hc": {"since", "done", "error"} – laufende Einrichtung von Healthchecks
+HC_SETUP_WAIT = 180  # Sekunden, die Healthchecks für Datenbank, Einrichtung und Start bekommt
+
+
+def _set_engine_urls() -> None:
+    """Adressen nach einer Änderung im Assistenten neu übernehmen (Werte stehen dann in os.environ)."""
+    global HC_URL, HC_PUBLIC, BESZEL_URL, BESZEL_PUBLIC, BESZEL_HOST, _BESZEL_PEERS
+    HC_URL = E("HC_URL", "http://healthchecks:8000").rstrip("/")
+    HC_PUBLIC = E("HC_PUBLIC_URL", "").rstrip("/")
+    BESZEL_URL = E("BESZEL_URL", "http://beszel:8090").rstrip("/")
+    BESZEL_PUBLIC = E("BESZEL_PUBLIC_URL", "").rstrip("/")
+    BESZEL_HOST = urlparse(BESZEL_URL).hostname or "beszel"
+    _BESZEL_PEERS = security.TrustedProxies(BESZEL_HOST)
+
+
+async def _setup_password(user: dict, b: dict) -> str:
+    """Passwort für den Login in Healthchecks/Beszel: das eigene QuietBoard-Passwort (wird geprüft). Wer über
+    Cloudflare Access angemeldet ist, hat keins – dann gilt das eingegebene, sofern es die Regeln erfüllt."""
+    pw = b.get("password")
+    if not isinstance(pw, str) or not pw:
+        raise HTTPException(400, "Passwort angeben")
+    if user.get("via") in ("access", "none") or not user.get("id"):
+        try:
+            auth.check_password_rules(pw)
+        except auth.AuthError as exc:
+            raise HTTPException(400, str(exc)) from None
+    elif not await _hashing(STORE.check_own_password, user["id"], pw):
+        raise HTTPException(400, "Passwort stimmt nicht mit deinem QuietBoard-Konto überein")
+    return pw
+
+
+def _url(b: dict, key: str, required: bool = True) -> str:
+    v = b.get(key) or ""
+    if not isinstance(v, str) or (required and not v) or (v and not re.fullmatch(r"https?://[^\s/]+(/[^\s]*)?", v.strip())):
+        raise HTTPException(400, "Adresse muss mit http:// oder https:// beginnen")
+    return v.strip().rstrip("/")
+
+
+async def _await_hc_setup(api_key: str, ping_key: str) -> None:
+    """Warten, bis Healthchecks die Einrichtung übernommen hat (start.sh), dann die Keys in Betrieb nehmen."""
+    task = SETUP_TASKS["hc"]
+    deadline = time.monotonic() + HC_SETUP_WAIT
+    async with httpx.AsyncClient(timeout=5, limits=NO_KEEPALIVE) as cli:
+        while time.monotonic() < deadline:
+            try:
+                r = await cli.get(f"{HC_URL}/api/v3/checks/", headers={"X-Api-Key": api_key})
+                if r.status_code == 200:
+                    engines.finish_hc_setup()
+                    CREDS.hc_api_key, CREDS.hc_ping_key, CREDS.hc_rejected = api_key, ping_key, False
+                    CREDS.errors.pop("healthchecks", None)
+                    task.update(done=True, error=None)
+                    log.info("Healthchecks eingerichtet (Einrichtungsassistent)")
+                    refresh_soon(0)
+                    return
+            except httpx.HTTPError:
+                pass
+            await asyncio.sleep(3)
+    task["error"] = "Healthchecks hat die Einrichtung nicht übernommen – Log prüfen: docker compose logs healthchecks"
+    log.warning("Healthchecks-Einrichtung: keine Antwort nach %d s", HC_SETUP_WAIT)
+
+
+def _notify_ready() -> bool:
+    return bool(push_subs) or bool(SMTP["host"] and STORE.get_setting("mail_to")) or bool(SIGNAL_NUMBER and SIGNAL_RECIPIENT)
+
+
+@app.get("/api/setup")
+async def setup_state(request: Request):
+    """Stand des Einrichtungsassistenten – je Schritt erledigt oder nicht, mit Ursache und nächstem Schritt."""
+    require_admin(request)
+    probs = engines.problems()
+    for p in probs:  # fertige Zeile zum Kopieren in .env (nur hier, für angemeldete Admins)
+        if p["key"] in engines.SECRETS:
+            p["line"] = f"{p['key']}={engines.suggestion(p['key'])}"
+    hc_remote, bz_remote = engines.hc_remote(), engines.beszel_remote()
+    hc_task = SETUP_TASKS.get("hc") or {}
+    hc_ok = CREDS.hc_ready and "healthchecks" not in state["errors"]
+    bz_ok = CREDS.beszel_ready and "beszel" not in state["errors"]
+    steps = [
+        {"id": "account", "ok": True},
+        {"id": "basics", "ok": not probs, "problems": probs},
+        {
+            "id": "healthchecks",
+            "ok": hc_ok,
+            "mode": "remote" if engines.remote().get("hc") else ("env" if engines.hc_adopted() else ("remote" if hc_remote else "local")),
+            "found": (not hc_remote) and await engines.resolvable(urlparse(HC_URL).hostname or "healthchecks"),
+            "url": HC_URL,
+            "pending": bool(hc_task) and not hc_task.get("done") and not hc_task.get("error"),
+            "error": None if hc_ok else (hc_task.get("error") or state["errors"].get("healthchecks")),
+        },
+        {
+            "id": "beszel",
+            "ok": bz_ok,
+            "mode": "remote"
+            if engines.remote().get("beszel")
+            else ("env" if E("ADMIN_PASSWORD") else ("remote" if bz_remote else "local")),
+            "found": (not bz_remote) and await engines.resolvable(BESZEL_HOST),
+            "url": BESZEL_URL,
+            "login": STORE.get_setting("beszel_login"),
+            "error": None if bz_ok else state["errors"].get("beszel"),
+        },
+        {"id": "notify", "ok": _notify_ready(), "optional": True},
+        {"id": "host", "ok": bool(state["hosts"])},
+    ]
+    return {"steps": steps, "complete": all(s["ok"] for s in steps if not s.get("optional"))}
+
+
+@app.post("/api/setup/healthchecks")
+async def setup_healthchecks(request: Request):
+    """mode=local: Admin (Mail und Passwort des Kontos), Projekt und Keys im lokalen Healthchecks anlegen.
+    mode=remote: Healthchecks läuft woanders – Adresse, API-Key (Schreibrecht) und Ping-Key prüfen und übernehmen."""
+    me = require_admin(request)
+    b = await _body(request)
+    if b.get("mode") == "remote":
+        url, public = _url(b, "url"), _url(b, "public_url", required=False)
+        key, ping = str(b.get("api_key") or "").strip(), str(b.get("ping_key") or "").strip()
+        if not re.fullmatch(r"hcw_[A-Za-z0-9]{28}", key) or not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", ping):
+            raise HTTPException(400, "API-Key (hcw_…, Schreibrecht) und Ping-Key aus den Projekt-Einstellungen eintragen")
+        try:
+            async with httpx.AsyncClient(timeout=10, limits=NO_KEEPALIVE) as cli:
+                r = await cli.get(f"{url}/api/v3/checks/", headers={"X-Api-Key": key})
+        except httpx.HTTPError as exc:
+            raise HTTPException(400, tr("Healthchecks nicht erreichbar: {err}", err=type(exc).__name__)) from None
+        if r.status_code != 200:
+            raise HTTPException(400, tr("Healthchecks lehnt den Zugang ab (HTTP {code})", code=r.status_code))
+        engines.save_remote("hc", {"url": url, "public_url": public or url, "api_key": key, "ping_key": ping})
+        os.environ.update(HC_URL=url, HC_PUBLIC_URL=public or url, HC_API_KEY=key, HC_PING_KEY=ping)
+        _set_engine_urls()
+        CREDS.hc_api_key, CREDS.hc_ping_key, CREDS.hc_rejected = key, ping, False
+        CREDS.errors.pop("healthchecks", None)
+        refresh_soon(0)
+        return {"ok": True}
+    if b.get("mode") != "local":
+        raise HTTPException(400, "mode: local oder remote")
+    if engines.hc_adopted():
+        raise HTTPException(409, "Healthchecks ist über .env angebunden (HC_API_KEY) – hier ist nichts einzurichten")
+    secret = E("HC_SECRET_KEY", "")
+    if not secret:
+        raise HTTPException(400, "HC_SECRET_KEY fehlt in .env – eintragen, dann docker compose up -d")
+    if not await engines.resolvable(urlparse(HC_URL).hostname or "healthchecks"):
+        raise HTTPException(400, "Kein Healthchecks im Docker-Netz gefunden – läuft er woanders, dort Adresse und Keys eintragen")
+    if (SETUP_TASKS.get("hc") or {}).get("since") and not SETUP_TASKS["hc"].get("done") and not SETUP_TASKS["hc"].get("error"):
+        return {"ok": True, "pending": True}
+    pw = await _setup_password(me, b)
+    email = me.get("email") or ""
+    if "@" not in email:
+        raise HTTPException(400, "Dein Konto hat keine Mail-Adresse – unter System → Konto eintragen")
+    try:
+        keys = await asyncio.to_thread(engines.prepare_hc_setup, email, pw, SITE_NAME, secret)
+    except OSError as exc:
+        raise HTTPException(500, tr("Einrichtung nicht ablegbar: {err}", err=str(exc))) from None
+    SETUP_TASKS["hc"] = {"since": time.time(), "done": False, "error": None}
+    t = asyncio.create_task(_await_hc_setup(keys["api_key"], keys["ping_key"]))
+    _bg_tasks.add(t)
+    t.add_done_callback(_bg_tasks.discard)
+    return {"ok": True, "pending": True}
+
+
+@app.post("/api/setup/beszel")
+async def setup_beszel_step(request: Request):
+    """mode=local: persönlichen Login in Beszel anlegen (Mail und Passwort des Kontos) – der App-Zugang entsteht
+    ohnehin beim Start mit dem Superuser aus .env. mode=remote: Beszel woanders – Adresse und Superuser prüfen."""
+    me = require_admin(request)
+    b = await _body(request)
+    if b.get("mode") == "remote":
+        url, public = _url(b, "url"), _url(b, "public_url", required=False)
+        email, pw = str(b.get("email") or "").strip(), b.get("password")
+        if "@" not in email or not isinstance(pw, str) or not pw:
+            raise HTTPException(400, "Mail und Passwort des Beszel-Superusers eintragen")
+        try:
+            async with httpx.AsyncClient(base_url=url, timeout=10) as cli:
+                await bootstrap._superuser(cli, email, pw)
+        except httpx.HTTPError as exc:
+            raise HTTPException(400, tr("Beszel lehnt die Anmeldung ab oder ist nicht erreichbar: {err}", err=type(exc).__name__)) from None
+        except bootstrap.BeszelTaken:
+            raise HTTPException(400, "Beszel lehnt die Anmeldung ab – Superuser (nicht ein normaler Benutzer) eintragen") from None
+        engines.save_remote("beszel", {"url": url, "public_url": public or url, "email": email, "password": pw})
+        os.environ.update(BESZEL_URL=url, BESZEL_PUBLIC_URL=public or url, BESZEL_ADMIN_EMAIL=email, BESZEL_ADMIN_PASSWORD=pw)
+        os.environ.pop("ADMIN_EMAIL", None)
+        os.environ.pop("ADMIN_PASSWORD", None)
+        _set_engine_urls()
+        CREDS.beszel_user = CREDS.beszel_pass = CREDS.agent_token = CREDS.hub_key = ""
+        refresh_soon(0)
+        return {"ok": True}
+    if b.get("mode") != "local":
+        raise HTTPException(400, "mode: local oder remote")
+    pw = await _setup_password(me, b)
+    email = me.get("email") or ""
+    if "@" not in email:
+        raise HTTPException(400, "Dein Konto hat keine Mail-Adresse – unter System → Konto eintragen")
+    admin_email, admin_pw = engines.beszel_admin()
+    if not admin_pw:
+        raise HTTPException(400, "BESZEL_ADMIN_PASSWORD fehlt in .env – eintragen, dann docker compose up -d")
+    try:
+        await bootstrap.ensure_personal_user(BESZEL_URL, admin_email, admin_pw, email, pw)
+    except bootstrap.BeszelTaken as exc:
+        raise HTTPException(502, str(exc)) from None
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, tr("Beszel: {err}", err=type(exc).__name__)) from None
+    STORE.set_setting("beszel_login", email)
+    return {"ok": True}
 
 
 # ---------------------------------------------------------------- Check-Regeln (pausieren, Priorität)

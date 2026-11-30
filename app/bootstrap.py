@@ -1,8 +1,10 @@
 """Zugänge zu den Motoren: aus der Umgebung, sonst automatisch eingerichtet.
 
-- Healthchecks: healthchecks-init (compose.yaml) legt Projekt und Keys an und übergibt sie in
-  /bootstrap/healthchecks.json. Hier wird die Datei nur gelesen.
-- Beszel: beszel-init legt den Superuser an (ADMIN_EMAIL/ADMIN_PASSWORD). Die App richtet damit per API ein:
+- Healthchecks: Keys aus .env (HC_API_KEY/HC_PING_KEY, Bestand), sonst die von der App erzeugten
+  (/data/healthchecks.json, Einrichtungsassistent – app/engines.py). Ältere Installationen: /bootstrap/healthchecks.json.
+- Beszel: Den Superuser legt Beszel beim ersten Start selbst an (USER_EMAIL/USER_PASSWORD aus BESZEL_ADMIN_*; Bestand:
+  ADMIN_EMAIL/ADMIN_PASSWORD). Fehlte das Passwort beim ersten Start, richtet die App das Konto über Beszels
+  Ersteinrichtung ein (`/api/beszel/create-user`, nur solange es keinen Benutzer gibt). Die App richtet damit per API ein:
   Admin-Benutzer, readonly-Benutzer für die App, dauerhaften Universal-Token für Agents und liest den
   öffentlichen Schlüssel des Hubs. Ergebnis in /data/beszel.json (Rechte 600).
 
@@ -20,6 +22,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import httpx
+
+from .engines import beszel_admin
 
 log = logging.getLogger("status.bootstrap")
 
@@ -72,13 +76,16 @@ def _write_private(path: Path, obj: dict) -> None:
 
 def load(env=os.environ) -> Credentials:
     """Bekannte Zugänge ohne Netzwerkzugriff zusammenstellen."""
-    hc = _read_json(BOOTSTRAP_DIR / "healthchecks.json")
+    hc = _read_json(DATA / "healthchecks.json")
+    if hc.get("pending"):  # Einrichtung angestoßen, von Healthchecks noch nicht bestätigt
+        hc = {}
+    hc = hc or _read_json(BOOTSTRAP_DIR / "healthchecks.json")
     bz = _read_json(DATA / "beszel.json")
     return Credentials(
         hc_api_key=env.get("HC_API_KEY") or hc.get("api_key", ""),
         hc_ping_key=env.get("HC_PING_KEY") or hc.get("ping_key", ""),
-        beszel_user=env.get("BESZEL_USER") or bz.get("user", ""),
-        beszel_pass=env.get("BESZEL_PASS") or bz.get("password", ""),
+        beszel_user=env.get("BESZEL_USER") or env.get("BESZEL_APP_USER") or bz.get("user", ""),
+        beszel_pass=env.get("BESZEL_PASS") or env.get("BESZEL_APP_PASS") or bz.get("password", ""),
         agent_token=bz.get("agent_token", ""),
         hub_key=bz.get("hub_key", ""),
     )
@@ -136,12 +143,39 @@ async def fetch_agent_creds(base_url: str, admin_email: str, admin_password: str
     """Nur Agent-Token und Hub-Schlüssel holen – für Installationen, deren App-Zugang aus der Umgebung kommt
     (BESZEL_USER/BESZEL_PASS). Ändert keine Benutzer und Passwörter."""
     async with httpx.AsyncClient(base_url=base_url, timeout=15) as cli:
-        su = await _auth(cli, "_superusers", admin_email, admin_password)
+        su = await _superuser(cli, admin_email, admin_password)
         headers = {"Authorization": su["token"]}
         admin = await _find_user(cli, headers, admin_email)
         if not admin:
             raise RuntimeError("Beszel-Admin fehlt")
         return await _agent_creds(cli, headers, admin["id"], admin_email, admin_password)
+
+
+class BeszelTaken(RuntimeError):
+    """Beszel ist schon eingerichtet, aber nicht mit ADMIN_EMAIL/ADMIN_PASSWORD."""
+
+
+async def _superuser(cli: httpx.AsyncClient, email: str, password: str) -> dict:
+    """Als Superuser anmelden; bei einem frischen Beszel vorher das erste Konto anlegen."""
+    try:
+        return await _auth(cli, "_superusers", email, password)
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code not in (400, 401, 403):
+            raise
+    r = await cli.get("/api/beszel/first-run")
+    r.raise_for_status()
+    if not r.json().get("firstRun"):
+        raise BeszelTaken(
+            "Beszel ist schon eingerichtet, aber nicht mit ADMIN_EMAIL/ADMIN_PASSWORD – Login in .env prüfen; "
+            "bei einer neuen Installation: Volume beszel-data löschen und neu starten"
+        )
+    r = await cli.post("/api/beszel/create-user", json={"email": email, "password": password})
+    r.raise_for_status()
+    log.info("Beszel: erstes Konto angelegt (%s)", email)
+    try:
+        return await _auth(cli, "_superusers", email, password)
+    except httpx.HTTPStatusError as exc:  # jemand war schneller
+        raise BeszelTaken("Beszel wurde gleichzeitig von jemand anderem eingerichtet – Volume beszel-data löschen") from exc
 
 
 async def setup_beszel(base_url: str, admin_email: str, admin_password: str, client: httpx.AsyncClient | None = None) -> dict:
@@ -158,7 +192,7 @@ async def setup_beszel(base_url: str, admin_email: str, admin_password: str, cli
             except httpx.HTTPStatusError:
                 log.warning("Beszel: gespeicherter App-Zugang ungültig, richte neu ein")
 
-        su = await _auth(cli, "_superusers", admin_email, admin_password)
+        su = await _superuser(cli, admin_email, admin_password)
         headers = {"Authorization": su["token"]}
         admin = await _ensure_user(cli, headers, admin_email, admin_password, "admin")
 
@@ -181,16 +215,16 @@ async def ensure(creds: Credentials, env=os.environ) -> Credentials:
     """Fehlende Zugänge nachladen bzw. einrichten. Fehler landen in creds.errors, nie als Ausnahme."""
     fresh = load(env)
     if creds.hc_rejected and fresh.hc_api_key:
-        # Healthchecks hat den Key abgelehnt (z. B. neu aufgesetzt, neue Keys von healthchecks-init): neu einlesen
+        # Healthchecks hat den Key abgelehnt (z. B. neu eingerichtet): neu einlesen
         creds.hc_api_key, creds.hc_ping_key, creds.hc_rejected = fresh.hc_api_key, fresh.hc_ping_key or creds.hc_ping_key, False
     creds.hc_api_key = creds.hc_api_key or fresh.hc_api_key
     creds.hc_ping_key = creds.hc_ping_key or fresh.hc_ping_key
     if not creds.hc_ready:
-        creds.errors["healthchecks"] = "Einrichtung ausstehend (healthchecks-init)"
+        creds.errors["healthchecks"] = "Einrichtung ausstehend (System → Einrichtung)"
     else:
         creds.errors.pop("healthchecks", None)
 
-    admin_email, admin_password = env.get("ADMIN_EMAIL", ""), env.get("ADMIN_PASSWORD", "")
+    admin_email, admin_password = beszel_admin(env)
     if creds.beszel_ready and not (creds.agent_token and creds.hub_key) and admin_email and admin_password:
         # App-Zugang aus der Umgebung: „Host hinzufügen“ braucht trotzdem Agent-Token und Hub-Schlüssel
         try:
@@ -203,7 +237,7 @@ async def ensure(creds: Credentials, env=os.environ) -> Credentials:
             log.warning("Beszel: Agent-Token nicht abrufbar: %s", exc)
     if not creds.beszel_ready:
         if not (admin_email and admin_password):
-            creds.errors["beszel"] = "nicht konfiguriert (ADMIN_EMAIL/ADMIN_PASSWORD fehlen)"
+            creds.errors["beszel"] = "nicht konfiguriert (BESZEL_ADMIN_PASSWORD fehlt in .env)"
             return creds
         try:
             bz = await setup_beszel(env.get("BESZEL_URL", "http://beszel:8090").rstrip("/"), admin_email, admin_password)
@@ -226,10 +260,17 @@ def default_alerts(down_min: int) -> list[dict]:
     ]
 
 
+async def ensure_personal_user(base_url: str, admin_email: str, admin_password: str, email: str, password: str) -> None:
+    """Persönlicher Login in Beszel (Mail/Passwort aus dem Einrichtungsassistenten), Rolle admin."""
+    async with httpx.AsyncClient(base_url=base_url, timeout=15) as cli:
+        su = await _superuser(cli, admin_email, admin_password)
+        await _ensure_user(cli, {"Authorization": su["token"]}, email.strip().lower(), password, "admin")
+
+
 async def delete_beszel_system(base_url: str, admin_email: str, admin_password: str, name: str) -> bool:
     """Host aus Beszel entfernen (Superuser). False, wenn es ihn dort nicht gibt."""
     async with httpx.AsyncClient(base_url=base_url, timeout=15) as cli:
-        su = await _auth(cli, "_superusers", admin_email, admin_password)
+        su = await _superuser(cli, admin_email, admin_password)
         h = {"Authorization": su["token"]}
         r = await cli.get("/api/collections/systems/records", params={"filter": f"name={json.dumps(name)}", "perPage": 5}, headers=h)
         r.raise_for_status()
@@ -254,7 +295,7 @@ async def ensure_beszel_alerts(
     own = client is None
     cli = client or httpx.AsyncClient(base_url=base_url, timeout=15)
     try:
-        su = await _auth(cli, "_superusers", admin_email, admin_password)
+        su = await _superuser(cli, admin_email, admin_password)
         h = {"Authorization": su["token"]}
         admin = await _find_user(cli, h, admin_email)
         if not admin:

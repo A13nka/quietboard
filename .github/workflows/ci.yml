@@ -34,7 +34,7 @@ jobs:
       - name: shellcheck (gleiche Version wie make lint)
         run: |
           shopt -s nullglob
-          docker run --rm -e LANG=C.UTF-8 -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:v0.11.0 install.sh hosts/*.sh hosts/hc hosts/updates-report generate-env.sh dev/fakehost/run.sh scripts/*.sh deploy/*/*.sh
+          docker run --rm -e LANG=C.UTF-8 -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:v0.11.0 install.sh hosts/*.sh hosts/hc hosts/updates-report dev/fakehost/run.sh scripts/*.sh deploy/*/*.sh
       - name: Lizenzen (keine unerwartete Copyleft-Lizenz im Image)
         run: |
           python -m venv /tmp/img && /tmp/img/bin/pip install -q --require-hashes --no-deps -r requirements.lock
@@ -50,6 +50,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Frische Installation hochfahren und prüfen
         run: scripts/e2e.sh
+      - name: Installation ohne Secrets (Assistent erzeugt sie)
+        run: scripts/e2e-empty-secrets.sh
 
   docs:
     runs-on: ubuntu-24.04

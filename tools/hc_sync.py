@@ -27,7 +27,7 @@ PING_KEY = CREDS.hc_ping_key or "<ping-key>"
 def main() -> int:
     dry = "--dry" in sys.argv
     if not HC_KEY:
-        print("Kein Healthchecks-API-Key (weder HC_API_KEY noch /bootstrap/healthchecks.json)", file=sys.stderr)
+        print("Kein Healthchecks-API-Key (weder HC_API_KEY noch eingerichtet – System → Einrichtung)", file=sys.stderr)
         return 1
     cfg = config.load()
     tz = cfg["settings"].get("tz", os.getenv("TZ", "UTC"))

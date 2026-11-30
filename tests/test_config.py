@@ -30,12 +30,7 @@ def test_match_event_vzdump():
     assert config.match_event(cfg, "pve", "proxmox", {"type": "replication"}) == []
 
 
-def test_compose_embeds_current_bootstrap_scripts():
-    """compose.yaml enthält die Skripte aus bootstrap/ – nach Änderungen `make configs` ausführen."""
-    import subprocess
-    import sys
-    from pathlib import Path
-
-    root = Path(__file__).resolve().parents[1]
-    r = subprocess.run([sys.executable, str(root / "scripts" / "sync_compose_configs.py"), "--check"], capture_output=True, text=True)
-    assert r.returncode == 0, r.stderr
+def test_missing_checks_file_is_empty_config(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "CHECKS_FILE", tmp_path / "fehlt.yaml")
+    cfg = config.load()
+    assert cfg["checks"] == [] and cfg["_problems"] == []

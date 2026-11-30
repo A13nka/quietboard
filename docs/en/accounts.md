@@ -4,7 +4,7 @@ No service without a login: QuietBoard shows nothing without signing in.
 
 ## First start
 
-On the first start there is no account yet. The app writes a **setup code** to the log (and `install.sh` shows it). Whoever knows it creates the first admin account at `http://<server>:8088`:
+On the first start there is no account yet. The app writes a **setup code** to the log (`docker compose logs status | grep Einrichtungscode`). Whoever knows it creates the first admin account at `http://<server>:8088`:
 
 ```bash
 docker compose logs status | grep Einrichtungscode
@@ -21,7 +21,7 @@ The code is valid until the first account exists; after a restart there is a new
 
 Create users under **System → Users**. Passwords: at least 10 characters, stored with scrypt. After 10 failed attempts from one address (or 20 for one account in total) sign-in is blocked for 15 minutes. Changing your password signs you out on all other devices. Sessions last 30 days.
 
-Healthchecks and Beszel have their own admin logins: `ADMIN_EMAIL` and `ADMIN_PASSWORD` from `.env`.
+You sign in to Healthchecks and Beszel with the same e-mail and password – the setup assistant creates them there (System → Setup). Only the app needs Beszel's internal superuser (`BESZEL_ADMIN_PASSWORD` in `.env`). Existing installations keep using `ADMIN_EMAIL`/`ADMIN_PASSWORD` from `.env`.
 
 ## Language
 
