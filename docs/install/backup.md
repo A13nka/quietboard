@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | `.env` | `~/quietboard/.env` | alle Secrets und Einstellungen |
 | `config/` | `~/quietboard/config/` | `checks.yaml` |
-| Volumes | `quietboard_status-data`, `quietboard_healthchecks-data`, `quietboard_beszel-data`, `quietboard_bootstrap` (nur bis v0.9.4) (+ `quietboard_signal-data`) | Konten, Checks, Verlauf, Zugänge |
+| Volumes | `quietboard_status-data`, `quietboard_healthchecks-data`, `quietboard_beszel-data`, `quietboard_bootstrap` (nur bis v0.9.4) (+ `quietboard_signal-data`) | Konten, Checks, Verlauf, Zugänge, Push-Schlüssel |
 
 ## Sichern
 

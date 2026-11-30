@@ -1,6 +1,7 @@
 """Web Push (RFC 8030/8291/8292) ohne Zusatzbibliotheken: VAPID-JWT (ES256) + aes128gcm.
 
-Schlüssel erzeugen:  python -m app.push genkey   → Zeile VAPID_PRIVATE_KEY=… für .env
+Schlüssel: VAPID_PRIVATE_KEY aus .env, sonst erzeugt die App ihn beim ersten Start selbst (/data/vapid.key).
+Von Hand erzeugen (z. B. für eine Übernahme):  python -m app.push genkey   → Zeile VAPID_PRIVATE_KEY=… für .env
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ import os
 import struct
 import sys
 import time
+from pathlib import Path
 from urllib.parse import urlparse
 
 import jwt
@@ -37,6 +39,42 @@ def _hkdf(salt: bytes, ikm: bytes, info: bytes, length: int) -> bytes:
 
 def _pub_raw(key: ec.EllipticCurvePublicKey) -> bytes:
     return key.public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+
+
+KEY_FILE = "vapid.key"
+
+
+def new_private_key() -> str:
+    """Privater P-256-Schlüssel, roh (32 Byte) als base64url."""
+    k = ec.generate_private_key(ec.SECP256R1())
+    return b64u(k.private_numbers().private_value.to_bytes(32, "big"))
+
+
+def stored_key(path: Path) -> str:
+    """Schlüssel aus der Datei; fehlt sie, einmal erzeugen (Rechte 600).
+
+    Die Push-Abos (push.json) gelten nur mit genau diesem Schlüssel – deshalb liegt er daneben in /data und wird nie
+    ersetzt. Erst vollständig in eine Temp-Datei, dann per Hardlink an den Platz: Der Link schlägt fehl, wenn schon
+    ein Schlüssel da ist (dann gilt der vorhandene), und eine halbe Datei gibt es auch nach Stromausfall nicht.
+    """
+    try:
+        return path.read_text(encoding="ascii").strip()
+    except FileNotFoundError:
+        pass
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="ascii") as fh:
+            fh.write(new_private_key() + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        try:
+            os.link(tmp, path)
+        except FileExistsError:
+            pass
+    finally:
+        tmp.unlink(missing_ok=True)
+    return path.read_text(encoding="ascii").strip()
 
 
 class Vapid:
@@ -112,5 +150,4 @@ def request_args(vapid: Vapid, sub: dict, message: dict, ttl: int = 86400, urgen
 
 
 if __name__ == "__main__" and sys.argv[1:] == ["genkey"]:
-    k = ec.generate_private_key(ec.SECP256R1())
-    print("VAPID_PRIVATE_KEY=" + b64u(k.private_numbers().private_value.to_bytes(32, "big")))
+    print("VAPID_PRIVATE_KEY=" + new_private_key())

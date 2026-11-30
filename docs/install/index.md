@@ -27,7 +27,7 @@ Die `compose.yaml` enthält fünf Dienste – jeder ist so eingerichtet, wie es 
 | `signal-api` | Versand über Signal | nur mit `--profile signal` |
 | `cloudflared` | Cloudflare Tunnel | nur mit `--profile tunnel` |
 
-Pflicht in `.env` sind drei Secrets. Alles Weitere – dein Konto, die Logins für Healthchecks und Beszel, die Keys –
+Pflicht in `.env` sind zwei Secrets. Alles Weitere – dein Konto, die Logins für Healthchecks und Beszel, die Keys, den Schlüssel für Push –
 richtet der **Einrichtungsassistent** in der App ein.
 
 ## Installation
@@ -39,13 +39,12 @@ wget -O .env https://github.com/A13nka/quietboard/releases/latest/download/env.e
 chmod 600 .env
 ```
 
-In `.env` die drei Secrets eintragen. Die Vorlage nennt zu jedem den Befehl, mit dem du ihn erzeugst:
+In `.env` die zwei Secrets eintragen. Die Vorlage nennt zu jedem den Befehl, mit dem du ihn erzeugst:
 
 | Wert | Wofür | Erzeugen |
 | --- | --- | --- |
 | `HC_SECRET_KEY` | Healthchecks (signiert Sitzungen und API-Keys) | `openssl rand -hex 32` |
 | `BESZEL_ADMIN_PASSWORD` | Superuser, den Beszel beim ersten Start anlegt; die App richtet Beszel damit ein | `openssl rand -hex 24` |
-| `VAPID_PRIVATE_KEY` | Push aufs Handy | `docker compose run --rm --no-deps status python -m app.push genkey` |
 
 Ohne `openssl` geht es auch: Felder leer lassen, starten, Konto anlegen – der Einrichtungsassistent zeigt dann fertig
 erzeugte Zeilen zum Kopieren in `.env`. Danach `docker compose up -d`.
@@ -115,7 +114,7 @@ Wer die Dateien prüfen möchte: unter [Releases](https://github.com/A13nka/quie
 ```bash
 sha256sum -c SHA256SUMS --ignore-missing
 tar xzf quietboard-v*.tar.gz && cd quietboard-v*/
-cp .env.example .env && chmod 600 .env && nano .env    # die drei Secrets eintragen
+cp .env.example .env && chmod 600 .env && nano .env    # die zwei Secrets eintragen
 docker compose up -d
 ```
 

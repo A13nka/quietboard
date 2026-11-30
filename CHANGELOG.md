@@ -6,6 +6,12 @@ mit Quellcode, Installationspaket, `compose.yaml`, `env.example`, `install.sh`, 
 
 ## Unveröffentlicht
 
+### Installation
+- **Push-Schlüssel entfällt in `.env`:** Ist `VAPID_PRIVATE_KEY` leer, erzeugt die App den Schlüssel beim ersten Start
+  selbst und legt ihn neben den Push-Abos ab (`/data/vapid.key`, nur für die App lesbar). Pflicht sind damit nur noch
+  `HC_SECRET_KEY` und `BESZEL_ADMIN_PASSWORD`; `install.sh` erzeugt den Schlüssel nicht mehr. Ein Wert in `.env` geht
+  weiter vor – bestehende Installationen ändern sich nicht.
+
 ## 0.9.6 – 2026-11-30
 
 ### Oberfläche

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # QuietBoard – Installer (optional). Nötig ist er nicht: compose.yaml und env.example in einen Ordner legen,
-# env.example nach .env kopieren, die drei Secrets eintragen, docker compose up -d. Der Installer macht dasselbe
+# env.example nach .env kopieren, die zwei Secrets eintragen, docker compose up -d. Der Installer macht dasselbe
 # automatisch und erledigt zusätzlich, was ein Container nicht sehen kann:
-#   - erzeugt die Secrets (HC_SECRET_KEY, BESZEL_ADMIN_PASSWORD, VAPID_PRIVATE_KEY),
+#   - erzeugt die Secrets (HC_SECRET_KEY, BESZEL_ADMIN_PASSWORD; den Push-Schlüssel erzeugt die App selbst),
 #   - trägt die IP des Servers als Adresse für Hosts und Links in .env ein (HC_PUBLIC_URL, BESZEL_PUBLIC_URL …),
 #   - warnt bei öffentlicher IP ohne BIND_ADDR,
 #   - legt mit QB_DATA_DIR Datenordner mit den Rechten der Dienste an (Pfade in .env),
@@ -82,9 +82,6 @@ done
 # Pflicht-Secrets erzeugen (nur leere; vorhandene bleiben)
 fill HC_SECRET_KEY "$(openssl rand -hex 32)"
 [ -n "$(get ADMIN_PASSWORD)" ] || fill BESZEL_ADMIN_PASSWORD "$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 24)"
-# VAPID: privater EC-Schlüssel P-256, roh (32 Byte) als base64url. SEC1-DER beginnt mit 30 77 02 01 01 04 20, danach die 32 Byte.
-vapid=$(openssl ecparam -name prime256v1 -genkey -noout -outform DER 2>/dev/null | tail -c +8 | head -c 32 | base64 | tr '+/' '-_' | tr -d '=\n')
-[ "${#vapid}" = 43 ] && fill VAPID_PRIVATE_KEY "$vapid"
 
 # Installationen bis v0.9.4: Die Healthchecks-Keys lagen im Volume bootstrap – einmal in .env übernehmen
 if [ -z "$(get HC_API_KEY)" ] && docker volume inspect "${proj}_bootstrap" >/dev/null 2>&1; then

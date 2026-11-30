@@ -1,7 +1,7 @@
 # QuietBoard – Start:  docker compose up -d
 #
-# Einstellungen stehen in .env (Vorlage: .env.example). Pflicht sind drei Secrets: HC_SECRET_KEY,
-# BESZEL_ADMIN_PASSWORD, VAPID_PRIVATE_KEY – die Vorlage nennt zu jedem den Befehl zum Erzeugen. Alles Weitere
+# Einstellungen stehen in .env (Vorlage: .env.example). Pflicht sind zwei Secrets: HC_SECRET_KEY und
+# BESZEL_ADMIN_PASSWORD – die Vorlage nennt zu jedem den Befehl zum Erzeugen. Alles Weitere
 # richtet der Einrichtungsassistent der App ein (Einrichtungscode: docker compose logs status | grep Einrichtungscode).
 #
 # Optionale Dienste:  docker compose --profile signal up -d   (Signal)   ·   --profile tunnel   (Cloudflare Tunnel)

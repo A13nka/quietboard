@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# End-to-End: frische Installation wie bei Nutzern – eigener Ordner mit compose.yaml und .env (drei Secrets),
+# End-to-End: frische Installation wie bei Nutzern – eigener Ordner mit compose.yaml und .env (zwei Secrets),
 # docker compose up, dann der Einrichtungsassistent per API. Eigenes Compose-Projekt, eigene Volumes und Ports.
 # Prüft u. a.:
 #   1. Healthchecks wartet bis zur Einrichtung im Assistenten, danach Login mit Mail/Passwort des Kontos
@@ -16,11 +16,9 @@ W=$(mktemp -d)
 cp compose.yaml dev/compose.test.yaml "$W/"
 mkdir -p "$W/config" && cp config/checks.example.yaml "$W/config/"
 INGEST_TOKEN=$(openssl rand -hex 24)
-VAPID=$(openssl ecparam -name prime256v1 -genkey -noout -outform DER 2>/dev/null | tail -c +8 | head -c 32 | base64 | tr '+/' '-_' | tr -d '=\n')
 cat > "$W/.env" <<EOF
 HC_SECRET_KEY=$(openssl rand -hex 32)
 BESZEL_ADMIN_PASSWORD=$(openssl rand -hex 16)
-VAPID_PRIVATE_KEY=$VAPID
 INGEST_TOKEN=$INGEST_TOKEN
 STATUS_IMAGE=$STATUS_IMAGE
 STATUS_PORT=$STATUS_PORT
@@ -60,7 +58,7 @@ expect() { # <beschreibung> <befehl...>  – einmalige Prüfung
   if "$@" >/dev/null 2>&1; then echo "ok   $what"; else fail "$what"; fi
 }
 secrets_sum() {
-  "${C[@]}" exec -T status sh -c 'cat /data/healthchecks.json /data/beszel.json' | sha256sum | cut -c1-16
+  "${C[@]}" exec -T status sh -c 'cat /data/healthchecks.json /data/beszel.json /data/vapid.key' | sha256sum | cut -c1-16
 }
 hckey() { "${C[@]}" exec -T status python -c "import json; print(json.load(open('/data/healthchecks.json'))['$1'])"; }
 
@@ -72,6 +70,8 @@ wait_until "Beszel erreichbar"             90 curl -fsS -o /dev/null "http://127
 wait_until "Healthchecks wartet auf die Einrichtung" 60 sh -c "${C[*]} logs healthchecks 2>&1 | grep -q 'warte auf die Einrichtung'"
 expect "Healthchecks antwortet vor der Einrichtung noch nicht" sh -c "! curl -fsS -m 3 -o /dev/null http://127.0.0.1:$HC_PORT/api/v3/status/"
 expect "Keine fehlenden Pflichtwerte" sh -c "curl -fsS $S/api/auth/state | python3 -c \"import json,sys; sys.exit(json.load(sys.stdin)['problems'] != [])\""
+# shellcheck disable=SC2016  # $(stat) läuft im Container
+expect "Push-Schlüssel von der App erzeugt (/data/vapid.key, nur für die App)" "${C[@]}" exec -T status sh -c 'test -s /data/vapid.key && test "$(stat -c %a /data/vapid.key)" = 600'
 
 # Konten: ohne Anmeldung nichts sehen, Einrichtungscode aus dem Log, Admin anlegen
 expect "Ohne Anmeldung: /api/state 401" test "$(curl -s -o /dev/null -w '%{http_code}' "$S/api/state")" = 401
@@ -228,12 +228,24 @@ expect "Marke für die Übernahme gesetzt" "${C[@]}" exec -T status test -f /hea
 wait_until "Assistent: Healthchecks über .env angebunden" 60 setup_ok 's["healthchecks"]["ok"] and s["healthchecks"]["mode"] == "env"'
 expect "Einrichten im Assistenten dann abgelehnt (409)" test "$(curl -s -o /dev/null -w '%{http_code}' "${H[@]}" -d '{"mode":"local","password":"'"$PW"'"}' "$S/api/setup/healthchecks")" = 409
 
+echo "== Push-Schlüssel aus .env geht vor (Übernahme)"
+VAPID=$(openssl ecparam -name prime256v1 -genkey -noout -outform DER 2>/dev/null | tail -c +8 | head -c 32 | base64 | tr '+/' '-_' | tr -d '=\n')
+pubkey() { curl -fsS -b "$JAR" "$S/api/push/key" | python3 -c "import json,sys; print(json.load(sys.stdin)['key'])"; }
+own=$(pubkey)
+echo "VAPID_PRIVATE_KEY=$VAPID" >> "$W/.env"
+"${C[@]}" up -d status >/dev/null 2>&1 || fail "up mit VAPID_PRIVATE_KEY"
+wait_until "App mit VAPID_PRIVATE_KEY erreichbar" 90 curl -fsS -o /dev/null "$S/healthz"
+want=$("${C[@]}" exec -T status python -c "from app import push; print(push.Vapid('$VAPID', 'mailto:a@example.org').public_b64)")
+expect "Öffentlicher Schlüssel kommt aus .env" test "$(pubkey)" = "$want"
+expect "Vorher galt der von der App erzeugte Schlüssel" test "$own" != "$want"
+expect "Erzeugter Schlüssel bleibt liegen" "${C[@]}" exec -T status test -s /data/vapid.key
+
 echo "== Fehlendes Secret: App läuft weiter und sagt, was fehlt"
-sed -i.bak '/^VAPID_PRIVATE_KEY=/d' "$W/.env" && rm -f "$W/.env.bak"
-"${C[@]}" up -d status >/dev/null 2>&1 || fail "up ohne VAPID_PRIVATE_KEY"
-wait_until "App läuft ohne VAPID_PRIVATE_KEY" 90 curl -fsS -o /dev/null "$S/healthz"
-expect "Log nennt das fehlende Secret und den Befehl" sh -c "${C[*]} logs status 2>&1 | grep 'VAPID_PRIVATE_KEY fehlt in .env' | grep -q 'app.push genkey'"
-wait_until "Assistent zeigt das fehlende Secret" 30 setup_ok 'not s["basics"]["ok"] and any(p["key"] == "VAPID_PRIVATE_KEY" for p in s["basics"]["problems"])'
+sed -i.bak '/^BESZEL_ADMIN_PASSWORD=/d' "$W/.env" && rm -f "$W/.env.bak"
+"${C[@]}" up -d status >/dev/null 2>&1 || fail "up ohne BESZEL_ADMIN_PASSWORD"
+wait_until "App läuft ohne BESZEL_ADMIN_PASSWORD" 90 curl -fsS -o /dev/null "$S/healthz"
+expect "Log nennt das fehlende Secret und den Befehl" sh -c "${C[*]} logs status 2>&1 | grep 'BESZEL_ADMIN_PASSWORD fehlt in .env' | grep -q 'openssl rand'"
+wait_until "Assistent zeigt das fehlende Secret" 30 setup_ok 'not s["basics"]["ok"] and any(p["key"] == "BESZEL_ADMIN_PASSWORD" for p in s["basics"]["problems"])'
 
 docker stats --no-stream --format '{{.Name}}\t{{.MemUsage}}' | grep -E "quietboard-e2e" || true
 echo "E2E bestanden"

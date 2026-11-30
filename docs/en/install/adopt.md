@@ -27,7 +27,7 @@ Put the values of the old installation into `.env`:
 | `BESZEL_APP_USER`, `BESZEL_APP_PASS` | **leave empty** – QuietBoard sets up its own access |
 | `SIGNAL_*`, `TUNNEL_TOKEN`, `ACCESS_*`, `VAPID_PRIVATE_KEY`, `PBS_TARGETS` | as before, if used (same VAPID key = existing push subscriptions keep working) |
 
-Add `VAPID_PRIVATE_KEY` (keep the existing one or create a new one, see [Installation](index.md#installation)). `INGEST_TOKEN` only if hosts use it so far.
+Keep the existing `VAPID_PRIVATE_KEY` so push subscriptions keep working; without it the app creates a new one (then turn push on again on each device). `INGEST_TOKEN` only if hosts use it so far.
 
 ## 2. Adopt the data
 

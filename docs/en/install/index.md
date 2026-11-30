@@ -27,7 +27,7 @@ Install Docker if it is missing: [docs.docker.com/engine/install](https://docs.d
 | `signal-api` | sending via Signal | only with `--profile signal` |
 | `cloudflared` | Cloudflare Tunnel | only with `--profile tunnel` |
 
-Three secrets are required in `.env`. Everything else – your account, the logins for Healthchecks and Beszel, the keys –
+Two secrets are required in `.env`. Everything else – your account, the logins for Healthchecks and Beszel, the keys, the key for push –
 is set up by the **setup assistant** in the app.
 
 ## Installation
@@ -39,13 +39,12 @@ wget -O .env https://github.com/A13nka/quietboard/releases/latest/download/env.e
 chmod 600 .env
 ```
 
-Put the three secrets into `.env`. The template shows the command that creates each one:
+Put the two secrets into `.env`. The template shows the command that creates each one:
 
 | Value | Purpose | Create with |
 | --- | --- | --- |
 | `HC_SECRET_KEY` | Healthchecks (signs sessions and API keys) | `openssl rand -hex 32` |
 | `BESZEL_ADMIN_PASSWORD` | superuser that Beszel creates on its first start; the app sets up Beszel with it | `openssl rand -hex 24` |
-| `VAPID_PRIVATE_KEY` | push to your phone | `docker compose run --rm --no-deps status python -m app.push genkey` |
 
 It also works without `openssl`: leave the fields empty, start, create the account – the setup assistant then shows
 freshly generated lines to copy into `.env`. Then `docker compose up -d`.
@@ -115,7 +114,7 @@ If you want to verify the files: download `quietboard-vX.Y.Z.tar.gz` and `SHA256
 ```bash
 sha256sum -c SHA256SUMS --ignore-missing
 tar xzf quietboard-v*.tar.gz && cd quietboard-v*/
-cp .env.example .env && chmod 600 .env && nano .env    # put in the three secrets
+cp .env.example .env && chmod 600 .env && nano .env    # put in the two secrets
 docker compose up -d
 ```
 

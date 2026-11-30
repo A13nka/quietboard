@@ -57,18 +57,18 @@ def test_password_hash_is_django_pbkdf2():
 # ---------------------------------------------------------------- Pflichtwerte
 def test_problems_on_empty_env(dirs):
     keys = {p["key"] for p in engines.problems({})}
-    assert keys == {"HC_SECRET_KEY", "BESZEL_ADMIN_PASSWORD", "VAPID_PRIVATE_KEY"}
+    assert keys == {"HC_SECRET_KEY", "BESZEL_ADMIN_PASSWORD"}  # den Push-Schlüssel erzeugt die App selbst
     p = next(p for p in engines.problems({}) if p["key"] == "HC_SECRET_KEY")
     assert "openssl rand" in p["fix"] and "{key}" in p["text"]
 
 
 def test_problems_with_all_values(dirs):
-    env = {"HC_SECRET_KEY": "x", "BESZEL_ADMIN_PASSWORD": "y", "VAPID_PRIVATE_KEY": "z"}
+    env = {"HC_SECRET_KEY": "x", "BESZEL_ADMIN_PASSWORD": "y"}
     assert engines.problems(env) == []
 
 
 def test_existing_install_uses_admin_login_for_beszel(dirs):
-    env = {"HC_SECRET_KEY": "x", "VAPID_PRIVATE_KEY": "z", "ADMIN_EMAIL": "a@example.org", "ADMIN_PASSWORD": "alt"}
+    env = {"HC_SECRET_KEY": "x", "ADMIN_EMAIL": "a@example.org", "ADMIN_PASSWORD": "alt"}
     assert engines.problems(env) == []
     assert engines.beszel_admin(env) == ("a@example.org", "alt")
     assert engines.beszel_admin({"BESZEL_ADMIN_PASSWORD": "p"}) == (engines.BESZEL_DEFAULT_ADMIN, "p")
@@ -77,7 +77,7 @@ def test_existing_install_uses_admin_login_for_beszel(dirs):
 def test_remote_services_need_no_local_secrets(dirs):
     engines.save_remote("hc", {"url": "http://hc.lan:8000", "api_key": "k", "ping_key": "p"})
     engines.save_remote("beszel", {"url": "http://bz.lan:8090", "email": "su@example.org", "password": "pw"})
-    keys = {p["key"] for p in engines.problems({"VAPID_PRIVATE_KEY": "z"})}
+    keys = {p["key"] for p in engines.problems({})}
     assert keys == set()
     assert _mode(dirs / "data" / "engines.json") == 0o600
 
@@ -194,10 +194,7 @@ def test_setup_offers_generated_lines_for_missing_secrets(client, monkeypatch):
     monkeypatch.setattr(engines, "_SUGGESTED", {})
     lines = {p["key"]: p.get("line") for p in _steps(client)["basics"]["problems"]}
     assert lines["HC_SECRET_KEY"].startswith("HC_SECRET_KEY=") and len(lines["HC_SECRET_KEY"]) == len("HC_SECRET_KEY=") + 64
-    push_key = lines["VAPID_PRIVATE_KEY"].split("=", 1)[1]
-    from app import push
-
-    push.Vapid(push_key, "mailto:a@example.org")  # gültiger Schlüssel
+    assert "VAPID_PRIVATE_KEY" not in lines
     again = {p["key"]: p.get("line") for p in _steps(client)["basics"]["problems"]}
     assert again == lines  # bleibt gleich, solange die App läuft (Kopieren mitten im Neuladen)
 
