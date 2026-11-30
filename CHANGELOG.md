@@ -6,6 +6,8 @@ mit Quellcode, Installationspaket, `compose.yaml`, `env.example`, `install.sh`, 
 
 ## Unveröffentlicht
 
+## 0.9.5 – 2026-11-30
+
 ### Fünf Dienste, Einrichtung über den Assistenten
 - `compose.yaml` enthält genau fünf Dienste: `status`, `healthchecks`, `beszel`, `signal-api` (Profil `signal`),
   `cloudflared` (Profil `tunnel`). `healthchecks-init`, `beszel-init` und die eingebetteten Skripte entfallen; jeder
