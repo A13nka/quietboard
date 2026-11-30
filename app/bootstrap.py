@@ -23,7 +23,7 @@ from pathlib import Path
 
 import httpx
 
-from .engines import beszel_admin
+from .engines import beszel_admin, beszel_admin_ok, beszel_admins
 
 log = logging.getLogger("status.bootstrap")
 
@@ -166,7 +166,8 @@ async def _superuser(cli: httpx.AsyncClient, email: str, password: str) -> dict:
     r.raise_for_status()
     if not r.json().get("firstRun"):
         raise BeszelTaken(
-            "Beszel ist schon eingerichtet, aber nicht mit ADMIN_EMAIL/ADMIN_PASSWORD – Login in .env prüfen; "
+            "Beszel ist schon eingerichtet, aber mit einem anderen Superuser als in .env "
+            "(BESZEL_ADMIN_PASSWORD bzw. ADMIN_EMAIL/ADMIN_PASSWORD) – Login prüfen; "
             "bei einer neuen Installation: Volume beszel-data löschen und neu starten"
         )
     r = await cli.post("/api/beszel/create-user", json={"email": email, "password": password})
@@ -239,14 +240,25 @@ async def ensure(creds: Credentials, env=os.environ) -> Credentials:
         if not (admin_email and admin_password):
             creds.errors["beszel"] = "nicht konfiguriert (BESZEL_ADMIN_PASSWORD fehlt in .env)"
             return creds
-        try:
-            bz = await setup_beszel(env.get("BESZEL_URL", "http://beszel:8090").rstrip("/"), admin_email, admin_password)
+        last: Exception | None = None
+        for pair in beszel_admins(env) or [(admin_email, admin_password)]:
+            try:
+                bz = await setup_beszel(env.get("BESZEL_URL", "http://beszel:8090").rstrip("/"), *pair)
+            except BeszelTaken as exc:  # anderer Superuser – nächsten Kandidaten probieren
+                last = exc
+                continue
+            except Exception as exc:
+                last = exc
+                break
+            beszel_admin_ok(pair, env)
             creds.beszel_user, creds.beszel_pass = bz["user"], bz["password"]
             creds.agent_token, creds.hub_key = bz["agent_token"], bz["hub_key"]
             creds.errors.pop("beszel", None)
-        except Exception as exc:
-            creds.errors["beszel"] = f"Einrichtung fehlgeschlagen: {exc}"
-            log.warning("Beszel-Einrichtung: %s", exc)
+            last = None
+            break
+        if last is not None:
+            creds.errors["beszel"] = f"Einrichtung fehlgeschlagen: {last}"
+            log.warning("Beszel-Einrichtung: %s", last)
     return creds
 
 

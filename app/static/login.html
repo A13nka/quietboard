@@ -53,8 +53,25 @@ const t = (s, v) => { let r = (LANG === 'en' && window.I18N_EN && I18N_EN[s] != 
 for (const [sel, txt] of [['#sub', 'Anmelden'], ['#codeL', 'Einrichtungscode'], ['#nameL', 'Name (optional)'], ['#emailL', 'E-Mail'], ['#pwL', 'Passwort'], ['#btn', 'Anmelden'], ['#hintT', 'Der Einrichtungscode steht im Log des Servers:']]) {
   const el = $(sel); if (el) el.firstChild.textContent = t(txt);
 }
-let setup = false;
+let setup = false, invite = null;
+async function initInvite() {
+  // Einladung: Token steht im Fragment (#…), damit es nicht in Logs landet; sofort aus der Adresszeile entfernen
+  const tok = location.hash.slice(1);
+  history.replaceState(null, '', '/invite');
+  document.title = 'QuietBoard – ' + t('Einladung');
+  const r = await fetch('/api/auth/invite/info', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({token: tok})});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { $('#sub').textContent = t(j.detail || 'Einladung ungültig oder abgelaufen – bitte neu einladen lassen'); $('#f').hidden = true; return; }
+  invite = tok;
+  $('#h').textContent = j.site ? 'QuietBoard · ' + j.site : 'QuietBoard';
+  $('#sub').textContent = t('Du bist eingeladen. Wähle dein Passwort – danach bist du angemeldet.');
+  $('#email').value = j.email; $('#email').readOnly = true;
+  $('#name').value = j.name || ''; $('#nameL').hidden = false;
+  $('#password').autocomplete = 'new-password';
+  $('#btn').textContent = t('Konto anlegen');
+}
 async function init() {
+  if (location.pathname === '/invite') return initInvite();
   const st = await (await fetch('/api/auth/state', {cache: 'no-store'})).json();
   if (st.user && !st.setup_needed) { location.replace('/'); return; }
   setup = st.setup_needed;
@@ -79,10 +96,10 @@ async function init() {
 $('#f').addEventListener('submit', async e => {
   e.preventDefault();
   $('#err').textContent = ''; $('#btn').disabled = true;
-  const body = {email: $('#email').value, password: $('#password').value};
+  const body = invite ? {token: invite, password: $('#password').value, name: $('#name').value} : {email: $('#email').value, password: $('#password').value};
   if (setup) Object.assign(body, {code: $('#code').value, name: $('#name').value});
   try {
-    const r = await fetch(setup ? '/api/auth/setup' : '/api/auth/login',
+    const r = await fetch(invite ? '/api/auth/invite' : setup ? '/api/auth/setup' : '/api/auth/login',
       {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.msg ? t(j.msg, j.args) : t(j.detail || 'Fehler ' + r.status));

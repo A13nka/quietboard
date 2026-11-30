@@ -19,9 +19,18 @@ Der Code gilt, bis das erste Konto existiert; nach einem Neustart gibt es einen 
 | **Admin** | alles: Hosts anbinden, Benutzer, Einstellungen, Checks pausieren, Morgenmeldung testen |
 | **Betrachter** | alles sehen, eigenes Passwort ändern, Push auf eigenen Geräten |
 
-Benutzer anlegen unter **System → Benutzer**. Passwörter: mindestens 10 Zeichen, gespeichert mit scrypt. Nach 10 Fehlversuchen von einer Adresse (bzw. 20 für ein Konto insgesamt) ist die Anmeldung für 15 Minuten gesperrt. Wer sein Passwort ändert, wird auf allen anderen Geräten abgemeldet. Sitzungen gelten 30 Tage.
+**System → Benutzer** zeigt alle Konten mit Rolle und letzter Anmeldung. Ein Klick auf ein Konto öffnet es: Name und
+Rolle ändern, **Passwort zurücksetzen** (erzeugt ein Einmal-Passwort, das nur in diesem Moment sichtbar ist; alle
+Sitzungen des Kontos enden) oder löschen. Der letzte Admin bleibt geschützt.
 
-In Healthchecks und Beszel meldest du dich mit derselben Mail und demselben Passwort an – das legt der Einrichtungsassistent dort an (System → Einrichtung). Den internen Superuser von Beszel (`BESZEL_ADMIN_PASSWORD` in `.env`) braucht nur die App. Bestehende Installationen nutzen weiter `ADMIN_EMAIL`/`ADMIN_PASSWORD` aus `.env`.
+**Neue Benutzer einladen:** *+ Benutzer hinzufügen* → Mail, optional Name, Rolle → *Einladen*. Mit eingerichtetem
+Mailserver bekommt die Person eine Mail mit einem Link und wählt ihr Passwort selbst; ohne Mailserver zeigt QuietBoard
+den Link zum Weitergeben. Der Link gilt einmal und 7 Tage; offene Einladungen stehen in der Liste und lassen sich neu
+senden oder zurückziehen. Alternativ *Oder direkt mit Passwort anlegen*.
+
+Passwörter: mindestens 10 Zeichen, gespeichert mit scrypt. Nach 10 Fehlversuchen von einer Adresse (bzw. 20 für ein Konto insgesamt) ist die Anmeldung für 15 Minuten gesperrt. Wer sein Passwort ändert, wird auf allen anderen Geräten abgemeldet. Sitzungen gelten 30 Tage.
+
+In Healthchecks und Beszel meldest du dich mit derselben Mail und demselben Passwort an: Beim Anlegen des ersten Kontos richtet die App beide Logins gleich mit ein (sofern `HC_SECRET_KEY` und `BESZEL_ADMIN_PASSWORD` schon in `.env` stehen); sonst geht es später über System → Einrichtung. Den internen Superuser von Beszel (`BESZEL_ADMIN_PASSWORD` in `.env`) braucht nur die App. Bestehende Installationen nutzen weiter `ADMIN_EMAIL`/`ADMIN_PASSWORD` aus `.env`.
 
 ## Sprache
 

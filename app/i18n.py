@@ -13,6 +13,14 @@ from collections.abc import Callable
 LANGUAGES = ("de", "en")
 
 EN = {
+    (
+        "{who} lädt dich zu QuietBoard ({site}) ein.\n\nKonto anlegen (Passwort selbst wählen):\n{link}\n\n"
+        "Der Link gilt einmal, bis {until}."
+    ): (
+        "{who} invites you to QuietBoard ({site}).\n\nCreate your account (choose your own password):\n{link}\n\n"
+        "The link is valid once, until {until}."
+    ),
+    "[{site}] Einladung zu QuietBoard": "[{site}] Invitation to QuietBoard",
     "Healthchecks nicht erreichbar: {err}": "Healthchecks not reachable: {err}",
     "Healthchecks lehnt den Zugang ab (HTTP {code})": "Healthchecks rejects the access (HTTP {code})",
     "Einrichtung nicht ablegbar: {err}": "Could not store the setup: {err}",

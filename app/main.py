@@ -17,6 +17,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import smtplib
 import ssl
 import time
@@ -85,6 +86,8 @@ SMTP = {
     "from": E("SMTP_FROM", ""),
     "tls": E("SMTP_TLS", "True").lower() in ("1", "true", "yes"),
 }
+SMTP["ssl"] = SMTP["port"] == 465
+SMTP_FROM_ENV = bool(SMTP["host"])  # steht SMTP_HOST in .env, gilt .env – die Oberfläche zeigt die Werte nur an
 DEMO = E("DEMO", "0").lower() in ("1", "true", "yes")  # Beispieldaten statt Motoren
 SITE_NAME = E("SITE_NAME", "Homelab")
 
@@ -101,6 +104,29 @@ NO_KEEPALIVE = httpx.Limits(max_keepalive_connections=0)
 # ---------------------------------------------------------------- Persistenz
 DATA.mkdir(parents=True, exist_ok=True)
 STORE = auth.Store(DATA / "quietboard.db")  # Konten, Sitzungen, Einstellungen
+
+
+SMTP_SECURITY = ("starttls", "ssl", "none")
+
+
+def apply_smtp_settings() -> None:
+    """Mailserver aus der Oberfläche übernehmen (Einstellung `smtp`), sofern .env keinen vorgibt."""
+    if SMTP_FROM_ENV:
+        return
+    c = STORE.get_setting("smtp") or {}
+    sec = c.get("security", "starttls")
+    SMTP.update(
+        host=c.get("host", ""),
+        port=int(c.get("port") or 587),
+        user=c.get("user", ""),
+        password=c.get("password", ""),
+        tls=sec == "starttls",
+        ssl=sec == "ssl",
+    )
+    SMTP["from"] = c.get("from", "")
+
+
+apply_smtp_settings()
 i18n.set_language_source(lambda: STORE.get_setting("language") or (E("LANGUAGE", "") or "de")[:2])
 
 
@@ -215,7 +241,7 @@ def _send_mail_sync(to: list[str], subject: str, body: str) -> None:
     msg["To"] = ", ".join(to)
     msg["Subject"] = subject
     msg.set_content(body)
-    if SMTP["port"] == 465:
+    if SMTP["ssl"]:
         with smtplib.SMTP_SSL(SMTP["host"], SMTP["port"], timeout=20, context=ssl.create_default_context()) as srv:
             if SMTP["user"]:
                 srv.login(SMTP["user"], SMTP["password"])
@@ -387,6 +413,7 @@ async def fetch_checks(cli: httpx.AsyncClient) -> list[dict]:
     r.raise_for_status()
     prio = {c["name"]: c["prio"] for c in cfg.get("checks", [])}
     out = []
+    scripts = job_scripts()
     for c in r.json()["checks"]:
         tags = dict(t.split(":", 1) for t in c.get("tags", "").split() if ":" in t)
         if tags.get("src") == "app":  # Lebenszeichen von QuietBoard selbst – kein Job
@@ -413,9 +440,25 @@ async def fetch_checks(cli: httpx.AsyncClient) -> list[dict]:
                 "slug": c.get("slug") or config.slug(c["name"]),
                 "src": tags.get("src", ""),
                 "match": jobs_mod.match_from_tags(tags),
+                "script": scripts.get(c.get("uuid") or c.get("unique_key") or "", ""),
             }
         )
     return out
+
+
+def job_scripts() -> dict:
+    """Pfad zum Skript je Job (uuid → Pfad) – nur für die fertigen Befehle der Anleitung, Healthchecks kennt ihn nicht."""
+    v = STORE.get_setting("job_scripts", {})
+    return v if isinstance(v, dict) else {}
+
+
+def set_job_script(uuid: str, path: str) -> None:
+    scripts = job_scripts()
+    if path:
+        scripts[uuid] = path
+    else:
+        scripts.pop(uuid, None)
+    STORE.set_setting("job_scripts", scripts)
 
 
 _beszel_auth = {"user": "", "token": ""}  # Anmeldung bei Beszel zwischengespeichert (sonst bcrypt auf dem Hub je Abruf)
@@ -1022,7 +1065,19 @@ async def lifespan(_app: FastAPI):
 
 SESSION_COOKIE = "qb_session"
 # Ohne Anmeldung erreichbar: Gesundheitsprüfung, Ingest/Installer (eigener Token), Anmeldeseiten und statische Dateien
-PUBLIC_PATHS = ("/healthz", "/login", "/setup", "/sw.js", "/manifest.webmanifest", "/api/auth/state", "/api/auth/login", "/api/auth/setup")
+PUBLIC_PATHS = (
+    "/healthz",
+    "/login",
+    "/setup",
+    "/invite",
+    "/sw.js",
+    "/manifest.webmanifest",
+    "/api/auth/state",
+    "/api/auth/login",
+    "/api/auth/setup",
+    "/api/auth/invite",
+    "/api/auth/invite/info",
+)
 PUBLIC_PREFIXES = ("/api/ingest/", "/api/install/", "/static/")
 UNSAFE = ("POST", "PUT", "PATCH", "DELETE")
 
@@ -1807,6 +1862,11 @@ async def auth_setup(request: Request):
         raise HTTPException(400, str(exc)) from None
     if b.get("email") and not STORE.get_setting("mail_to"):
         STORE.set_setting("mail_to", [user["email"]])  # Alarm-Mails zunächst an den Admin
+    if "@" in (user.get("email") or ""):
+        # Nur jetzt liegt das Passwort im Klartext vor: Logins in Healthchecks und Beszel gleich mit anlegen
+        t = asyncio.create_task(_auto_logins(user["email"], b.get("password", "")))
+        _bg_tasks.add(t)
+        t.add_done_callback(_bg_tasks.discard)
     resp = JSONResponse({"ok": True, "user": _public_user(user)})
     _cookie(resp, request, STORE.create_session(user["id"], request.headers.get("user-agent", "")))
     return resp
@@ -1876,9 +1936,97 @@ async def users_update(uid: int, request: Request):
             await _hashing(STORE.set_password, uid, b["password"])
         if "role" in b:
             STORE.set_role(uid, b["role"], me.get("id", 0))
+        if "name" in b:
+            STORE.set_name(uid, b["name"])
     except auth.AuthError as exc:
         raise HTTPException(400, str(exc)) from None
     return {"user": STORE.get_user(uid)}
+
+
+@app.post("/api/users/{uid}/reset-password")
+async def users_reset_password(uid: int, request: Request):
+    """Admin: neues Einmal-Passwort erzeugen (einmal angezeigt), alle Sitzungen des Kontos enden."""
+    me = require_admin(request)
+    user = STORE.get_user(uid)
+    if not user:
+        raise HTTPException(404, "Benutzer nicht gefunden")
+    if uid == me.get("id"):
+        raise HTTPException(400, "Eigenes Passwort unter System → Konto ändern")
+    pw = secrets.token_urlsafe(12)
+    await _hashing(STORE.set_password, uid, pw)
+    log.info("Passwort von %s zurückgesetzt (durch %s)", user["email"], me.get("email"))
+    return {"password": pw}
+
+
+# ---------------------------------------------------------------- Einladungen
+INVITE_MAIL = (
+    "{who} lädt dich zu QuietBoard ({site}) ein.\n\nKonto anlegen (Passwort selbst wählen):\n{link}\n\nDer Link gilt einmal, bis {until}."
+)
+
+
+@app.get("/api/invites")
+async def invites_list(request: Request):
+    require_admin(request)
+    return {"invites": STORE.list_invites(), "mail": bool(SMTP["host"])}
+
+
+@app.post("/api/invites")
+async def invites_create(request: Request):
+    """Einladung anlegen: Link (einmal angezeigt) und – wenn ein Mailserver da ist und send=true – per Mail."""
+    me = require_admin(request)
+    b = await _body(request)
+    name = b.get("name", "")
+    try:
+        token, expires = STORE.create_invite(
+            b.get("email", ""), b.get("role", "viewer"), name if isinstance(name, str) else "", str(me.get("email") or me.get("id"))
+        )
+    except auth.AuthError as exc:
+        raise HTTPException(400, str(exc)) from None
+    email = auth.normalize_email(b.get("email", ""))
+    link = f"{str(request.base_url).rstrip('/')}/invite#{token}"  # Token im Fragment: landet nicht im Log eines Proxys
+    until = dt.datetime.fromtimestamp(expires, TZ)
+    sent = None
+    if b.get("send") and SMTP["host"]:
+        who = me.get("name") or me.get("email") or "Admin"
+        body = tr(
+            INVITE_MAIL,
+            who=who,
+            site=SITE_NAME,
+            link=link,
+            until=until.strftime("%d.%m.%Y %H:%M"),
+        )
+        sent = await send_mail(tr("[{site}] Einladung zu QuietBoard", site=SITE_NAME), body, to=[email])
+    log.info("Einladung für %s angelegt (durch %s, Mail: %s)", email, me.get("email"), sent)
+    return {"link": link, "expires": until.isoformat(timespec="seconds"), "sent": sent}
+
+
+@app.delete("/api/invites/{invite_id}")
+async def invites_delete(invite_id: int, request: Request):
+    require_admin(request)
+    if not STORE.delete_invite(invite_id):
+        raise HTTPException(404, "Einladung nicht gefunden")
+    return {"ok": True}
+
+
+@app.post("/api/auth/invite/info")
+async def invite_info(request: Request):
+    b = await _body(request)
+    inv = STORE.invite_info(b.get("token"))
+    if not inv:
+        raise HTTPException(404, "Einladung ungültig oder abgelaufen – bitte neu einladen lassen")
+    return {"email": inv["email"], "name": inv["name"], "role": inv["role"], "site": SITE_NAME}
+
+
+@app.post("/api/auth/invite")
+async def invite_accept(request: Request):
+    b = await _body(request)
+    try:
+        user = await _hashing(STORE.accept_invite, b.get("token"), b.get("password", ""), b.get("name"))
+    except auth.AuthError as exc:
+        raise HTTPException(400, str(exc)) from None
+    resp = JSONResponse({"ok": True, "user": _public_user(user)})
+    _cookie(resp, request, STORE.create_session(user["id"], request.headers.get("user-agent", "")))
+    return resp
 
 
 @app.delete("/api/users/{uid}")
@@ -2059,7 +2207,7 @@ async def notify_test(request: Request):
         return {"ok": bool(await push_all("🔔 Test", tr("Mitteilungen von QuietBoard funktionieren."), "/", "test"))}
     if channel == "mail":
         if not SMTP["host"]:
-            raise HTTPException(400, "Kein SMTP-Server in .env (SMTP_HOST)")
+            raise HTTPException(400, "Kein Mailserver eingerichtet (System → Benachrichtigungen → Mailserver)")
         if not mail_recipients():
             raise HTTPException(400, "Keine Empfänger eingetragen")
         ok = await send_mail(f"[{SITE_NAME}] Test", tr("Mails von QuietBoard kommen an."))
@@ -2071,6 +2219,102 @@ async def notify_test(request: Request):
             raise HTTPException(400, "Signal nicht eingerichtet")
         return {"ok": await send_signal("🔔 " + tr("Test von QuietBoard"))}
     raise HTTPException(400, "Unbekannter Kanal")
+
+
+def _smtp_public() -> dict:
+    """Mailserver für die Oberfläche – das Passwort nie, nur ob eins gesetzt ist."""
+    sec = "ssl" if SMTP["ssl"] else ("starttls" if SMTP["tls"] else "none")
+    return {
+        "source": "env" if SMTP_FROM_ENV else ("ui" if SMTP["host"] else ""),
+        "host": SMTP["host"],
+        "port": SMTP["port"],
+        "user": SMTP["user"],
+        "from": SMTP["from"],
+        "security": sec,
+        "password_set": bool(SMTP["password"]),
+    }
+
+
+def _smtp_check_sync(c: dict) -> None:
+    """Verbindung und Anmeldung prüfen, ohne etwas zu senden."""
+    if c["security"] == "ssl":
+        with smtplib.SMTP_SSL(c["host"], c["port"], timeout=15, context=ssl.create_default_context()) as srv:
+            if c["user"]:
+                srv.login(c["user"], c["password"])
+        return
+    with smtplib.SMTP(c["host"], c["port"], timeout=15) as srv:
+        if c["security"] == "starttls":
+            srv.starttls(context=ssl.create_default_context())
+        if c["user"]:
+            srv.login(c["user"], c["password"])
+
+
+@app.get("/api/smtp")
+async def smtp_get(request: Request):
+    require_admin(request)
+    return _smtp_public()
+
+
+@app.put("/api/smtp")
+async def smtp_put(request: Request):
+    """Mailserver in der Oberfläche speichern – erst nach erfolgreicher Anmeldung am Server. Passwort leer = behalten."""
+    me = require_admin(request)
+    if SMTP_FROM_ENV:
+        raise HTTPException(409, "Der Mailserver steht in .env (SMTP_HOST) – dort ändern")
+    b = await _body(request)
+    host = str(b.get("host") or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9.-]{1,253}", host):
+        raise HTTPException(400, "Server: Name oder IP, z. B. smtp.example.org")
+    try:
+        port = int(b.get("port") or 587)
+    except (TypeError, ValueError):
+        port = 0
+    if not 1 <= port <= 65535:
+        raise HTTPException(400, "Port: 1–65535 (meist 587 oder 465)")
+    sec = b.get("security") or "starttls"
+    if sec not in SMTP_SECURITY:
+        raise HTTPException(400, "Verschlüsselung: starttls, ssl oder none")
+    user, sender = str(b.get("user") or "").strip()[:200], str(b.get("from") or "").strip()[:200]
+    pw = b.get("password")
+    if not isinstance(pw, str) or not pw:
+        pw = (STORE.get_setting("smtp") or {}).get("password", "") if user else ""
+    if sender and not re.fullmatch(r"[^@\s<>]+@[^@\s<>]+|[^<>]*<[^@\s<>]+@[^@\s<>]+>", sender):
+        raise HTTPException(400, "Absender: Mail-Adresse, z. B. quietboard@example.org oder QuietBoard <quietboard@example.org>")
+    if not sender and "@" not in user:
+        raise HTTPException(400, "Absender angeben (der Benutzer ist keine Mail-Adresse)")
+    c = {"host": host, "port": port, "security": sec, "user": user, "password": pw, "from": sender}
+    try:
+        await asyncio.to_thread(_smtp_check_sync, c)
+    except smtplib.SMTPAuthenticationError as exc:
+        raise UserError(400, "Anmeldung abgelehnt: {err}", err=_smtp_reason(exc)) from None
+    except (OSError, smtplib.SMTPException) as exc:
+        raise UserError(400, "Mailserver nicht erreichbar oder Verschlüsselung passt nicht: {err}", err=_smtp_reason(exc)) from None
+    STORE.set_setting("smtp", c)
+    apply_smtp_settings()
+    log.info("Mailserver in der Oberfläche gespeichert: %s:%d (%s)", host, port, sec)
+    sent = None
+    if b.get("test"):
+        to = [me["email"]] if "@" in (me.get("email") or "") else mail_recipients()
+        sent = bool(to) and await send_mail(f"[{SITE_NAME}] Test", tr("Mails von QuietBoard kommen an."), to=to)
+    return _smtp_public() | {"test_sent": sent}
+
+
+@app.delete("/api/smtp")
+async def smtp_delete(request: Request):
+    require_admin(request)
+    if SMTP_FROM_ENV:
+        raise HTTPException(409, "Der Mailserver steht in .env (SMTP_HOST) – dort ändern")
+    STORE.set_setting("smtp", {})
+    apply_smtp_settings()
+    return _smtp_public()
+
+
+def _smtp_reason(exc: Exception) -> str:
+    """Kurzer Grund ohne Zugangsdaten (z. B. „535 Authentication failed“, „ConnectionRefusedError“)."""
+    if isinstance(exc, smtplib.SMTPResponseException):
+        msg = exc.smtp_error.decode(errors="replace") if isinstance(exc.smtp_error, bytes) else str(exc.smtp_error)
+        return f"{exc.smtp_code} {msg.splitlines()[0][:120] if msg else ''}".strip()
+    return type(exc).__name__ + (f": {exc}"[:120] if isinstance(exc, OSError) and str(exc) else "")
 
 
 @app.get("/api/system")
@@ -2300,26 +2544,82 @@ async def setup_healthchecks(request: Request):
         raise HTTPException(400, "mode: local oder remote")
     if engines.hc_adopted():
         raise HTTPException(409, "Healthchecks ist über .env angebunden (HC_API_KEY) – hier ist nichts einzurichten")
-    secret = E("HC_SECRET_KEY", "")
-    if not secret:
+    if not E("HC_SECRET_KEY", ""):
         raise HTTPException(400, "HC_SECRET_KEY fehlt in .env – eintragen, dann docker compose up -d")
     if not await engines.resolvable(urlparse(HC_URL).hostname or "healthchecks"):
         raise HTTPException(400, "Kein Healthchecks im Docker-Netz gefunden – läuft er woanders, dort Adresse und Keys eintragen")
-    if (SETUP_TASKS.get("hc") or {}).get("since") and not SETUP_TASKS["hc"].get("done") and not SETUP_TASKS["hc"].get("error"):
+    if _hc_setup_running():
         return {"ok": True, "pending": True}
     pw = await _setup_password(me, b)
     email = me.get("email") or ""
     if "@" not in email:
         raise HTTPException(400, "Dein Konto hat keine Mail-Adresse – unter System → Konto eintragen")
     try:
-        keys = await asyncio.to_thread(engines.prepare_hc_setup, email, pw, SITE_NAME, secret)
+        await _start_hc_setup(email, pw)
     except OSError as exc:
         raise HTTPException(500, tr("Einrichtung nicht ablegbar: {err}", err=str(exc))) from None
+    return {"ok": True, "pending": True}
+
+
+def _hc_setup_running() -> bool:
+    task = SETUP_TASKS.get("hc") or {}
+    return bool(task.get("since")) and not task.get("done") and not task.get("error")
+
+
+async def _start_hc_setup(email: str, pw: str) -> None:
+    """Einrichtung für Healthchecks ablegen (start.sh übernimmt sie) und im Hintergrund auf das Ergebnis warten."""
+    keys = await asyncio.to_thread(engines.prepare_hc_setup, email, pw, SITE_NAME, E("HC_SECRET_KEY", ""))
     SETUP_TASKS["hc"] = {"since": time.time(), "done": False, "error": None}
     t = asyncio.create_task(_await_hc_setup(keys["api_key"], keys["ping_key"]))
     _bg_tasks.add(t)
     t.add_done_callback(_bg_tasks.discard)
-    return {"ok": True, "pending": True}
+
+
+AUTO_LOGIN_WAIT = 180  # Sekunden, die Beszel nach dem ersten Konto zum Starten bekommt
+
+
+async def _auto_logins(email: str, pw: str) -> None:
+    """Nach dem ersten Konto: Logins in Healthchecks und Beszel mit Mail und Passwort des Kontos anlegen – wie die
+    Knöpfe im Assistenten, nur ohne Klick. Nicht, wenn .env einen eigenen Login vorgibt (ADMIN_EMAIL/ADMIN_PASSWORD)
+    oder der Dienst woanders läuft; klappt es nicht, bleibt der Knopf im Assistenten. Das Passwort bleibt im Speicher."""
+    if not pw or (E("ADMIN_EMAIL") and E("ADMIN_PASSWORD")):
+        return
+    done: dict = {}
+    try:
+        if (
+            not engines.remote().get("hc")
+            and not engines.hc_adopted()
+            and not engines.hc_remote()
+            and E("HC_SECRET_KEY", "")
+            and not CREDS.hc_api_key
+            and not _hc_setup_running()
+            and await engines.resolvable(urlparse(HC_URL).hostname or "healthchecks")
+            and engines.writable(engines.SETUP_DIR)
+        ):
+            await _start_hc_setup(email, pw)
+            done["healthchecks"] = "gestartet"
+    except Exception as exc:  # noqa: BLE001 – Rückfallweg ist der Knopf im Assistenten
+        log.warning("Healthchecks-Login automatisch: %s", exc)
+    admin_email, admin_pw = engines.beszel_admin()
+    if not engines.remote().get("beszel") and not engines.beszel_remote() and admin_pw:
+        deadline = time.monotonic() + AUTO_LOGIN_WAIT
+        while True:
+            try:
+                await bootstrap.ensure_personal_user(BESZEL_URL, admin_email, admin_pw, email, pw)
+                STORE.set_setting("beszel_login", email)
+                done["beszel"] = email
+                log.info("Beszel: persönlicher Login für %s angelegt (erstes Konto)", email)
+                break
+            except bootstrap.BeszelTaken as exc:
+                log.warning("Beszel-Login automatisch: %s", exc)
+                break
+            except httpx.HTTPError as exc:
+                if time.monotonic() > deadline:
+                    log.warning("Beszel-Login automatisch: %s – im Assistenten erneut versuchen", type(exc).__name__)
+                    break
+                await asyncio.sleep(5)
+    if done:
+        STORE.set_setting("auto_logins", done)
 
 
 @app.post("/api/setup/beszel")
@@ -2461,8 +2761,10 @@ async def check_create(request: Request):
     require_admin(request)
     if not CREDS.hc_api_key:
         raise HTTPException(503, "Healthchecks ist noch nicht eingerichtet")
+    data = await _body(request)
     try:
-        body, prio = jobs_mod.build(await _body(request), _tz())
+        body, prio = jobs_mod.build(data, _tz())
+        script = jobs_mod.script_path(data.get("script"))
     except jobs_mod.JobError as exc:
         raise HTTPException(400, str(exc)) from None
     if any(c["name"] == body["name"] for c in state["checks"]):
@@ -2475,9 +2777,12 @@ async def check_create(request: Request):
         created = (await _hc("POST", "/api/v3/checks/", json=body)).json()
     except httpx.HTTPError as exc:
         raise _hc_error(exc) from None
-    await refresh(fresh=True)
     uuid = created.get("uuid") or created.get("unique_key")
-    return {"ok": True, "check": next((c for c in state["checks"] if c["uuid"] == uuid), None), "form": jobs_mod.to_form(created)}
+    if uuid and script:
+        set_job_script(uuid, script)
+    await refresh(fresh=True)
+    form = jobs_mod.to_form(created) | {"script": script}
+    return {"ok": True, "check": next((c for c in state["checks"] if c["uuid"] == uuid), None), "form": form}
 
 
 @app.get("/api/checks/{uuid}")
@@ -2485,7 +2790,7 @@ async def check_get(uuid: str, request: Request):
     require_admin(request)
     _uuid_ok(uuid)
     try:
-        return jobs_mod.to_form((await _hc("GET", f"/api/v3/checks/{uuid}")).json())
+        return jobs_mod.to_form((await _hc("GET", f"/api/v3/checks/{uuid}")).json()) | {"script": job_scripts().get(uuid, "")}
     except httpx.HTTPError as exc:
         raise _hc_error(exc) from None
 
@@ -2495,12 +2800,16 @@ async def check_update(uuid: str, request: Request):
     require_admin(request)
     _uuid_ok(uuid)
     try:
+        data = await _body(request)
+        script = jobs_mod.script_path(data.get("script")) if "script" in data else None
         current = (await _hc("GET", f"/api/v3/checks/{uuid}")).json()
-        body, prio = jobs_mod.build(await _body(request), _tz(), current=current)
+        body, prio = jobs_mod.build(data, _tz(), current=current)
         channels = await _channels_after_prio(current, prio)  # sonst bleiben die Kanäle, wie sie sind
         if channels is not None:
             body["channels"] = channels
         await _hc("POST", f"/api/v3/checks/{uuid}", json=body)
+        if script is not None:
+            set_job_script(uuid, script)
     except jobs_mod.JobError as exc:
         raise HTTPException(400, str(exc)) from None
     except httpx.HTTPError as exc:
@@ -2517,6 +2826,8 @@ async def check_delete(uuid: str, request: Request):
         await _hc("DELETE", f"/api/v3/checks/{uuid}")
     except httpx.HTTPError as exc:
         raise _hc_error(exc) from None
+    if uuid in job_scripts():
+        set_job_script(uuid, "")
     await refresh(fresh=True)
     return {"ok": True}
 
@@ -2680,6 +2991,11 @@ async def check_action(uuid: str, action: str, request: Request):
 @app.get("/login")
 async def login_page():
     return FileResponse(STATIC / "login.html", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/invite")
+async def invite_page():
+    return FileResponse(STATIC / "login.html", headers={"Cache-Control": "no-cache", "Referrer-Policy": "no-referrer"})
 
 
 @app.get("/setup")
