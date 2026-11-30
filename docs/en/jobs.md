@@ -18,11 +18,12 @@ A **job** is anything that should run regularly: backups, synchronisations, cert
     | Other software with a ping URL (Backrest …) | calling an address |
 
 2. **Host** and **name** (e.g. `docker01` and `restic-offsite`). This becomes the job `docker01/restic-offsite`.
-3. **When does it run?** At fixed times (cron, e.g. `0 3 * * *` = daily 3:00) or every x (`12h`, `1d`).
+3. **When does it run?** At fixed times (cron, e.g. `0 3 * * *` = daily 3:00) or every x (`12h`, `1d`). While you type, QuietBoard checks the cron expression and shows it in words with the next three runs; **Help…** opens a window where you pick frequency, weekdays and time and apply the expression.
 4. **May take:** how long it may run after the scheduled start before an alert (`2h`).
 5. **Priority:** *critical* and *normal* notify by push/mail, *info* is only shown.
+6. **Path to the script** (optional, e.g. `/usr/local/bin/backup.sh --full`): the commands in the guide are then ready to use.
 
-After creating it, QuietBoard shows exactly what to enter on the host, in Proxmox or in the other software – with copy buttons. The same guide is later available in every expanded job row under *How this job reports*. There you can also **edit**, **pause** and **delete** jobs.
+After creating it, QuietBoard shows exactly what to enter on the host, in Proxmox or in the other software – with copy buttons. For scripts on a host these are: test once (`sudo hc run …`), create the cron job with the job's schedule in one command (`/etc/cron.d/…`) or, alternatively, a systemd service and timer. Cron needs the `cron` package – lean systems such as Debian cloud images lack it (`sudo apt install cron`); systemd timers work everywhere. You can also enter the script path right in the guide; the commands can be partly selected too. The same guide is later available in every expanded job row under *How this job reports*. There you can also **edit**, **pause** and **delete** jobs.
 
 A new job stays “new” until it reports for the first time.
 

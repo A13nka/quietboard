@@ -46,7 +46,7 @@
 | `BIND_ADDR` | nur auf dieser Adresse lauschen (z. B. VPN-IP) |
 | `STATUS_PORT`, `HC_PORT`, `BESZEL_PORT` | andere Host-Ports (Standard 8088, 8000, 8090) |
 | `LANGUAGE` | Sprache der Meldungen (`de` oder `en`, Standard `de`), solange sie nicht in der App umgestellt wurde |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_TLS`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | Mail für QuietBoard und Healthchecks |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_TLS`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | Mail für QuietBoard und Healthchecks. Optional: für QuietBoard geht es auch in der Oberfläche (System → Benachrichtigungen); steht `SMTP_HOST` hier, gilt `.env` |
 | `VAPID_SUBJECT` | Kontakt für Push-Dienste (`mailto:…`) |
 | `BESZEL_ALERT_DOWN_MIN` | Minuten bis zum Offline-Alarm neuer Hosts (Standard 5) |
 | `POLL_SECONDS` | Abrufintervall der Motoren (Standard 60) |

@@ -121,11 +121,34 @@ def apply_to_environ(env=os.environ) -> list[str]:
 
 
 # ---------------------------------------------------------------- Zugänge
-def beszel_admin(env=os.environ) -> tuple[str, str]:
-    """Superuser für Beszel: Bestand (ADMIN_EMAIL/ADMIN_PASSWORD) oder BESZEL_ADMIN_* (Standard-Mail fest)."""
+_BESZEL_WORKING: dict = {}  # Superuser, mit dem die Anmeldung zuletzt geklappt hat (Schlüssel: Kandidaten)
+
+
+def beszel_admins(env=os.environ) -> list[tuple[str, str]]:
+    """Mögliche Superuser für Beszel, in dieser Reihenfolge: Bestand (ADMIN_EMAIL/ADMIN_PASSWORD), dann BESZEL_ADMIN_*
+    (so legt die Compose ihn bei einem frischen Beszel an). Beide zu probieren hilft, wenn eine alte .env mit ADMIN_*
+    auf ein neu aufgesetztes Beszel trifft."""
+    out = []
     if env.get("ADMIN_EMAIL") and env.get("ADMIN_PASSWORD"):
-        return env["ADMIN_EMAIL"], env["ADMIN_PASSWORD"]
-    return env.get("BESZEL_ADMIN_EMAIL") or BESZEL_DEFAULT_ADMIN, env.get("BESZEL_ADMIN_PASSWORD", "")
+        out.append((env["ADMIN_EMAIL"], env["ADMIN_PASSWORD"]))
+    pair = (env.get("BESZEL_ADMIN_EMAIL") or BESZEL_DEFAULT_ADMIN, env.get("BESZEL_ADMIN_PASSWORD", ""))
+    if pair[1] and pair not in out:
+        out.append(pair)
+    return out
+
+
+def beszel_admin(env=os.environ) -> tuple[str, str]:
+    """Superuser für Beszel: der zuletzt erfolgreiche Kandidat, sonst der erste (siehe beszel_admins)."""
+    cands = beszel_admins(env)
+    hit = _BESZEL_WORKING.get(tuple(cands))
+    if hit in cands:
+        return hit
+    return cands[0] if cands else (env.get("BESZEL_ADMIN_EMAIL") or BESZEL_DEFAULT_ADMIN, "")
+
+
+def beszel_admin_ok(pair: tuple[str, str], env=os.environ) -> None:
+    _BESZEL_WORKING.clear()
+    _BESZEL_WORKING[tuple(beszel_admins(env))] = pair
 
 
 def hc_adopted(env=os.environ) -> bool:

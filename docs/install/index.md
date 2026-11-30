@@ -58,7 +58,7 @@ docker compose logs status | grep Einrichtungscode
 ```
 
 Fehlt ein Secret, startet die App trotzdem und sagt im Log und im Browser, welcher Wert fehlt und wie du ihn erzeugst.
-Eine Mail-Adresse oder ein SMTP-Server sind für die Installation nicht nötig.
+Eine Mail-Adresse oder ein SMTP-Server sind für die Installation nicht nötig; den Mailserver kannst du später in der Oberfläche eintragen.
 
 ## Der Einrichtungsassistent
 
@@ -67,9 +67,9 @@ Eine Mail-Adresse oder ein SMTP-Server sind für die Installation nicht nötig.
 
 1. **Konto** – angelegt.
 2. **Grundlagen** – sind alle Secrets da, sind die Datenordner beschreibbar? Fehlt ein Secret, zeigt der Assistent eine fertig erzeugte Zeile zum Kopieren in `.env`; bei anderen Problemen Ursache und Befehl zur Behebung.
-3. **Healthchecks** – „Einrichten“ legt in Healthchecks deinen Login (Mail und Passwort deines Kontos), ein Projekt und die Keys an. Bis dahin wartet Healthchecks (`docker compose ps` zeigt ihn als „starting“). Läuft Healthchecks woanders: Adresse, API-Key und Ping-Key eintragen.
-4. **Beszel** – verbindet sich mit dem Superuser aus `.env`; optional legt „Einrichten“ deinen eigenen Login in Beszel an. Läuft Beszel woanders: Adresse und Superuser eintragen.
-5. **Benachrichtigungen** (optional) – Mail, Push, Signal.
+3. **Healthchecks** – richtet die App beim Anlegen des ersten Kontos selbst ein: deinen Login (Mail und Passwort deines Kontos), ein Projekt und die Keys. Fehlte da noch ein Secret, macht es später der Knopf „Einrichten“. Bis dahin wartet Healthchecks (`docker compose ps` zeigt ihn als „starting“). Läuft Healthchecks woanders: Adresse, API-Key und Ping-Key eintragen.
+4. **Beszel** – verbindet sich mit dem Superuser aus `.env`; deinen eigenen Login (Mail und Passwort deines Kontos) legt die App beim ersten Konto mit an, sonst der Knopf „Einrichten“. Läuft Beszel woanders: Adresse und Superuser eintragen.
+5. **Benachrichtigungen** (optional) – Mailserver direkt in der Oberfläche, Push, Signal.
 6. **Erster Host** – den Befehl aus **System → Host hinzufügen** auf jedem Rechner ausführen.
 
 !!! tip "Der Server ist auch ein Host"

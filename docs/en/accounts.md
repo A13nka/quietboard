@@ -19,9 +19,18 @@ The code is valid until the first account exists; after a restart there is a new
 | **Admin** | everything: add hosts, users, settings, jobs, pause checks, test the morning digest |
 | **Viewer** | see everything, change their own password, push on their own devices |
 
-Create users under **System → Users**. Passwords: at least 10 characters, stored with scrypt. After 10 failed attempts from one address (or 20 for one account in total) sign-in is blocked for 15 minutes. Changing your password signs you out on all other devices. Sessions last 30 days.
+**System → Users** lists all accounts with role and last sign-in. Click an account to open it: change name and role,
+**reset password** (creates a one-time password that is visible only at that moment; all sessions of the account end)
+or delete. The last admin stays protected.
 
-You sign in to Healthchecks and Beszel with the same e-mail and password – the setup assistant creates them there (System → Setup). Only the app needs Beszel's internal superuser (`BESZEL_ADMIN_PASSWORD` in `.env`). Existing installations keep using `ADMIN_EMAIL`/`ADMIN_PASSWORD` from `.env`.
+**Invite new users:** *+ Add user* → e-mail, optional name, role → *Invite*. With a mail server set up the person gets
+a mail with a link and chooses their own password; without a mail server QuietBoard shows the link to pass on. The
+link is valid once and for 7 days; open invitations are listed and can be sent again or withdrawn. Alternatively *Or
+create directly with a password*.
+
+Passwords: at least 10 characters, stored with scrypt. After 10 failed attempts from one address (or 20 for one account in total) sign-in is blocked for 15 minutes. Changing your password signs you out on all other devices. Sessions last 30 days.
+
+You sign in to Healthchecks and Beszel with the same e-mail and password: when you create the first account, the app sets up both logins right away (as long as `HC_SECRET_KEY` and `BESZEL_ADMIN_PASSWORD` are already in `.env`); otherwise later via System → Setup. Only the app needs Beszel's internal superuser (`BESZEL_ADMIN_PASSWORD` in `.env`). Existing installations keep using `ADMIN_EMAIL`/`ADMIN_PASSWORD` from `.env`.
 
 ## Language
 

@@ -61,7 +61,13 @@ Needs **HTTPS** ([Network](install/network.md)). On the iPhone open the page in 
 
 ### Mail
 
-Put an SMTP server into `~/quietboard/.env` – the same block also serves Healthchecks:
+Set up the mail server under **System → Notifications → Set up mail server**: server, encryption (STARTTLS, usually
+port 587 · SSL/TLS, port 465 · none), user, password and sender. It is saved only once the login at the server works;
+then a test mail goes to your address. The interface never shows the password again. This mail server applies to
+QuietBoard only (alerts, morning report, invitations).
+
+Alternatively in `~/quietboard/.env` – then `.env` wins, the interface only shows the values, and the same block also
+serves Healthchecks (its own mails, e.g. “forgot password”):
 
 ```ini
 SMTP_HOST=mail.example.org
@@ -72,7 +78,7 @@ SMTP_PASSWORD=…
 SMTP_FROM=quietboard@example.org
 ```
 
-`docker compose up -d`, then enter the recipients under System (default: the first admin's address) and “Send test”.
+After a change in `.env`: `docker compose up -d`. Then enter the recipients under System (default: the first admin's address) and “Send test”.
 
 ### Signal (optional)
 

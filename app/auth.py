@@ -25,7 +25,8 @@ log = logging.getLogger("status.auth")
 ROLES = ("admin", "viewer")
 SESSION_DAYS = 30
 MIN_PASSWORD = 10
-MAX_PASSWORD = 1024  # scrypt über riesige Eingaben wäre eine billige Last für Angreifer
+MAX_PASSWORD = 1024
+INVITE_DAYS = 7  # scrypt über riesige Eingaben wäre eine billige Last für Angreifer
 FAIL_WINDOW = 900  # Sekunden
 FAIL_PER_CLIENT = 10  # Fehlversuche je Adresse+Konto bzw. je Adresse im Fenster
 FAIL_PER_ACCOUNT = 20  # Fehlversuche je Konto im Fenster, unabhängig von der Adresse – danach nur noch gebremst
@@ -113,8 +114,14 @@ class Store:
                     created REAL NOT NULL, last_used REAL);
                 CREATE TABLE IF NOT EXISTS installer_tokens (
                     token_hash TEXT PRIMARY KEY, created REAL NOT NULL, expires REAL NOT NULL, created_by TEXT NOT NULL DEFAULT '');
+                CREATE TABLE IF NOT EXISTS invites (
+                    id INTEGER PRIMARY KEY, email TEXT UNIQUE NOT NULL, name TEXT NOT NULL DEFAULT '', role TEXT NOT NULL,
+                    token_hash TEXT UNIQUE NOT NULL, created REAL NOT NULL, expires REAL NOT NULL, created_by TEXT NOT NULL DEFAULT '');
                 """
             )
+            cols = {r["name"] for r in self._db.execute("PRAGMA table_info(users)").fetchall()}
+            if "last_login" not in cols:  # ab v0.9.6
+                self._db.execute("ALTER TABLE users ADD COLUMN last_login REAL")
         try:
             os.chmod(path, 0o600)
         except OSError:
@@ -169,6 +176,7 @@ class Store:
                 self.ensure_setup_code()
             raise AuthError("Einrichtungscode falsch – er steht im Log: docker compose logs status")
         user = self.create_user(email, password, "admin", name)
+        self.touch_login(user["id"])
         self.setup_code = None
         log.info("Einrichtung abgeschlossen: Admin %s angelegt", user["email"])
         return user
@@ -188,11 +196,63 @@ class Store:
         return self.get_user(uid)
 
     def get_user(self, uid: int) -> dict | None:
-        rows = self._q("SELECT id, email, name, role, created FROM users WHERE id=?", (uid,))
+        rows = self._q("SELECT id, email, name, role, created, last_login FROM users WHERE id=?", (uid,))
         return dict(rows[0]) if rows else None
 
     def list_users(self) -> list[dict]:
-        return [dict(r) for r in self._q("SELECT id, email, name, role, created FROM users ORDER BY email")]
+        return [dict(r) for r in self._q("SELECT id, email, name, role, created, last_login FROM users ORDER BY email")]
+
+    def set_name(self, uid: int, name: str) -> dict:
+        if not isinstance(name, str) or len(name.strip()) > 80:
+            raise AuthError("Name: höchstens 80 Zeichen")
+        self._x("UPDATE users SET name=? WHERE id=?", (name.strip(), uid))
+        return self.get_user(uid)
+
+    def touch_login(self, uid: int) -> None:
+        self._x("UPDATE users SET last_login=? WHERE id=?", (time.time(), uid))
+
+    # ------------------------------------------------------------ Einladungen
+    # Link mit Token (nur der Hash liegt hier), einmal gültig; das Konto entsteht erst, wenn der Eingeladene sein
+    # Passwort setzt. Eine neue Einladung an dieselbe Adresse ersetzt die alte.
+    def create_invite(self, email: str, role: str, name: str = "", created_by: str = "", days: int = INVITE_DAYS) -> tuple[str, float]:
+        email = normalize_email(email)
+        if role not in ROLES:
+            raise AuthError("Unbekannte Rolle")
+        if self._q("SELECT 1 FROM users WHERE email=?", (email,)):
+            raise AuthError("E-Mail-Adresse ist schon vergeben")
+        token = secrets.token_urlsafe(32)
+        now = time.time()
+        self._x("DELETE FROM invites WHERE email=? OR expires < ?", (email, now))
+        self._x(
+            "INSERT INTO invites(email, name, role, token_hash, created, expires, created_by) VALUES (?,?,?,?,?,?,?)",
+            (email, (name or "").strip()[:80], role, _token_hash(token), now, now + days * 86400, created_by[:120]),
+        )
+        return token, now + days * 86400
+
+    def list_invites(self) -> list[dict]:
+        self._x("DELETE FROM invites WHERE expires < ?", (time.time(),))
+        return [dict(r) for r in self._q("SELECT id, email, name, role, created, expires, created_by FROM invites ORDER BY created")]
+
+    def delete_invite(self, invite_id: int) -> bool:
+        return self._x("DELETE FROM invites WHERE id=?", (invite_id,)) > 0
+
+    def invite_info(self, token: str | None) -> dict | None:
+        if not isinstance(token, str) or not 20 <= len(token) <= 100:
+            return None
+        rows = self._q(
+            "SELECT id, email, name, role, expires FROM invites WHERE token_hash=? AND expires >= ?", (_token_hash(token), time.time())
+        )
+        return dict(rows[0]) if rows else None
+
+    def accept_invite(self, token: str | None, password: str, name: str | None = None) -> dict:
+        inv = self.invite_info(token)
+        if not inv:
+            raise AuthError("Einladung ungültig oder abgelaufen – bitte neu einladen lassen")
+        user = self.create_user(inv["email"], password, inv["role"], name if isinstance(name, str) and name.strip() else inv["name"])
+        self._x("DELETE FROM invites WHERE id=?", (inv["id"],))
+        self.touch_login(user["id"])
+        log.info("Einladung angenommen: %s (%s)", user["email"], user["role"])
+        return self.get_user(user["id"])
 
     def delete_user(self, uid: int, acting_uid: int) -> None:
         user = self.get_user(uid)
@@ -290,6 +350,7 @@ class Store:
             raise AuthError("E-Mail oder Passwort falsch")
         with self._fail_lock:
             self._failures.pop(keys[0], None)
+        self.touch_login(rows[0]["id"])
         return self.get_user(rows[0]["id"])
 
     def create_session(self, uid: int, ua: str = "") -> str:

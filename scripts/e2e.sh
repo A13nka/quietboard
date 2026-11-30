@@ -84,16 +84,17 @@ expect "Mit Sitzung: /api/state 200" curl -fsS -o /dev/null -b "$JAR" "$S/api/st
 H=(-b "$JAR" -H "Origin: $S" -H 'Content-Type: application/json')
 
 echo "== Einrichtungsassistent"
-expect "Assistent: Grundlagen ok, Healthchecks lokal gefunden, noch offen" setup_ok 's["basics"]["ok"] and s["healthchecks"]["found"] and not s["healthchecks"]["ok"]'
+expect "Assistent: Grundlagen ok, Healthchecks lokal gefunden" setup_ok 's["basics"]["ok"] and s["healthchecks"]["found"]'
 wait_until "Assistent: Beszel mit dem Superuser aus .env verbunden" 60 setup_ok 's["beszel"]["ok"]'
-expect "Falsches Passwort abgelehnt" test "$(curl -s -o /dev/null -w '%{http_code}' "${H[@]}" -d '{"mode":"local","password":"falsch-falsch-falsch"}' "$S/api/setup/healthchecks")" = 400
-expect "Healthchecks einrichten angestoßen" curl -fsS -o /dev/null "${H[@]}" -d '{"mode":"local","password":"'"$PW"'"}' "$S/api/setup/healthchecks"
-wait_until "Healthchecks eingerichtet und gestartet" 150 setup_ok 's["healthchecks"]["ok"]'
+# Beim ersten Konto legt die App die Logins in Healthchecks und Beszel selbst an (Mail und Passwort des Kontos)
+wait_until "Healthchecks beim ersten Konto automatisch eingerichtet" 150 setup_ok 's["healthchecks"]["ok"]'
 expect "Einrichtungsdaten wieder entfernt" sh -c "! ${C[*]} exec -T status test -e /healthchecks-setup/setup.json"
 expect "Login in Healthchecks mit Mail und Passwort des Kontos" sh -c "${C[*]} exec -T healthchecks sh -c 'cd /opt/healthchecks && ./manage.py shell -v 0 -c \"from django.contrib.auth.models import User; print(User.objects.get(email=\\\"admin@example.org\\\").check_password(\\\"$PW\\\"))\"' | grep -qx True"
-expect "Persönlicher Login in Beszel angelegt" curl -fsS -o /dev/null "${H[@]}" -d '{"mode":"local","password":"'"$PW"'"}' "$S/api/setup/beszel"
+wait_until "Beszel-Login beim ersten Konto automatisch angelegt" 60 setup_ok 's["beszel"].get("login") == "admin@example.org"'
 expect "Login in Beszel mit Mail und Passwort des Kontos" curl -fsS -o /dev/null -X POST "http://127.0.0.1:$BESZEL_PORT/api/collections/users/auth-with-password" \
   -H 'Content-Type: application/json' -d '{"identity":"admin@example.org","password":"'"$PW"'"}'
+expect "Knopf im Assistenten: falsches Passwort abgelehnt" test "$(curl -s -o /dev/null -w '%{http_code}' "${H[@]}" -d '{"mode":"local","password":"falsch-falsch-falsch"}' "$S/api/setup/beszel")" = 400
+expect "Knopf im Assistenten: Beszel-Login erneut anlegen geht" curl -fsS -o /dev/null "${H[@]}" -d '{"mode":"local","password":"'"$PW"'"}' "$S/api/setup/beszel"
 wait_until "Motoren ohne GUI eingerichtet" 90 state_ok 'not ({"healthchecks", "beszel"} & set(d["errors"]))'
 code=$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: evil.example' "http://127.0.0.1:$HC_PORT/api/v3/status/")
 expect "Healthchecks lehnt fremde Host-Header ab ($code)" test "$code" = 400
@@ -166,6 +167,25 @@ expect "Test-Mail senden" curl -fsS -o /dev/null "${H[@]}" -d '{"channel":"mail"
 expect "Morgenmeldung senden" curl -fsS -o /dev/null "${H[@]}" -X POST "$S/api/digest/test"
 wait_until "Beide Mails bei ops@example.org angekommen" 20 sh -c "curl -fsS http://127.0.0.1:$MAILPIT_PORT/api/v1/messages | python3 -c \"import json,sys; m=json.load(sys.stdin)['messages']; sys.exit(not (len(m) >= 2 and all(x['To'][0]['Address']=='ops@example.org' for x in m)))\""
 
+echo "== Mailserver, Einladungen, Cron, Pfad zum Skript (v0.9.6)"
+mails() { curl -fsS "http://127.0.0.1:$MAILPIT_PORT/api/v1/messages" | python3 -c "import json,sys; m=json.load(sys.stdin)['messages']; sys.exit(not any(\"$1\" in x['Subject'] and \"$2\" in x['Snippet'] for x in m))"; }
+expect "Mailserver aus .env: Oberfläche zeigt nur an" sh -c "curl -fsS -b '$JAR' '$S/api/smtp' | grep -q '\"source\":\"env\"'"
+expect "Mailserver aus .env: Speichern in der Oberfläche abgelehnt (409)" test "$(curl -s -o /dev/null -w '%{http_code}' "${H[@]}" -X PUT -d '{"host":"smtp.example.org"}' "$S/api/smtp")" = 409
+inv=$(curl -fsS "${H[@]}" -d '{"email":"gast@example.org","name":"Gast","role":"viewer","send":true}' "$S/api/invites")
+expect "Einladung angelegt und per Mail verschickt" sh -c "echo '$inv' | grep -q '\"sent\":true'"
+wait_until "Einladungsmail bei gast@example.org" 20 mails "Einladung zu QuietBoard" ""
+itok=$(echo "$inv" | python3 -c 'import json,sys; print(json.load(sys.stdin)["link"].split("#",1)[1])')
+GJAR=$(mktemp)
+expect "Einladung annehmen: Passwort selbst wählen, angemeldet" curl -fsS -o /dev/null -c "$GJAR" -H "Origin: $S" -H 'Content-Type: application/json' -d '{"token":"'"$itok"'","password":"'"$PW"'"}' "$S/api/auth/invite"
+expect "Eingeladener sieht den Zustand" curl -fsS -o /dev/null -b "$GJAR" "$S/api/state"
+expect "Einladungslink gilt nur einmal (400)" test "$(curl -s -o /dev/null -w '%{http_code}' -H "Origin: $S" -H 'Content-Type: application/json' -d '{"token":"'"$itok"'","password":"'"$PW"'"}' "$S/api/auth/invite")" = 400
+expect "Token der Einladung nicht im Log" sh -c "! ${C[*]} logs status 2>&1 | grep -q '$itok'"
+rm -f "$GJAR"
+expect "Cron mit Minute 61 abgelehnt (400)" test "$(curl -s -o /dev/null -w '%{http_code}' "${H[@]}" -d '{"host":"x","job":"y","schedule":"61 1 * * 1-5"}' "$S/api/checks")" = 400
+expect "Job mit Pfad zum Skript anlegen" curl -fsS -o /dev/null "${H[@]}" -d '{"host":"e2e","job":"skript","schedule":"0 4 * * mon-fri","grace":"1h","script":"/usr/local/bin/backup.sh --full"}' "$S/api/checks"
+expect "Pfad zum Skript steht am Job" state_ok "any(c['name']=='e2e/skript' and c['script']=='/usr/local/bin/backup.sh --full' for c in d['checks'])"
+expect "Pfad mit ' abgelehnt (400)" test "$(curl -s -o /dev/null -w '%{http_code}' "${H[@]}" -d "{\"host\":\"e2e\",\"job\":\"q\",\"schedule\":\"0 4 * * *\",\"script\":\"/a'b\"}" "$S/api/checks")" = 400
+
 echo "== Job-Alarme über QuietBoard: Lebenszeichen, Ausfall und Entwarnung per Mail"
 expect "Neue Installation: Job-Alarme über QuietBoard" sh -c "curl -fsS -b '$JAR' '$S/api/settings' | grep -q '\"job_alerts\":\"app\"'"
 wait_until "Lebenszeichen quietboard/app angelegt und grün" 30 sh -c "curl -fsS -b '$JAR' '$S/api/system' | python3 -c \"import json,sys; h=json.load(sys.stdin)['heartbeat']; sys.exit(not (h and h['status']=='up'))\""
@@ -173,7 +193,6 @@ expect "Lebenszeichen nicht unter den Jobs" state_ok "not any(c['name']=='quietb
 expect "Job e2e/fail anlegen" curl -fsS -o /dev/null "${H[@]}" -d '{"host":"e2e","job":"fail","mode":"period","period":"1d","grace":"1h","prio":"normal"}' "$S/api/checks"
 pk=$(hckey ping_key)
 curl -fsS -o /dev/null --data-binary $'sichern …\nFatal: Ziel nicht erreichbar\n[hc] exit 3, 2s' "http://127.0.0.1:$HC_PORT/ping/$pk/e2e-fail/fail"
-mails() { curl -fsS "http://127.0.0.1:$MAILPIT_PORT/api/v1/messages" | python3 -c "import json,sys; m=json.load(sys.stdin)['messages']; sys.exit(not any(\"$1\" in x['Subject'] and \"$2\" in x['Snippet'] for x in m))"; }
 wait_until "Ausfall-Mail mit Exitcode und Logzeile" 30 mails "e2e/fail fehlgeschlagen" "Exitcode 3"
 curl -fsS -o /dev/null "http://127.0.0.1:$HC_PORT/ping/$pk/e2e-fail"
 wait_until "Entwarnungs-Mail" 30 mails "e2e/fail wieder OK" ""

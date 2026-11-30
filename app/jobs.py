@@ -38,6 +38,62 @@ def _dur(value: object, what: str) -> int:
     return sec
 
 
+_CRON_FIELDS = (("Minute", 0, 59), ("Stunde", 0, 23), ("Tag", 1, 31), ("Monat", 1, 12), ("Wochentag", 0, 7))
+_CRON_NAMES = (
+    {},
+    {},
+    {},
+    {m: i + 1 for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"))},
+    {d: i for i, d in enumerate(("sun", "mon", "tue", "wed", "thu", "fri", "sat"))},
+)
+
+
+def cron_check(expr: str) -> None:
+    """Cron mit 5 Feldern prüfen – dieselben Regeln wie die Hilfe in der Oberfläche (app/static/index.html, cronParse).
+
+    Erlaubt: *, Zahl, a-b, Schritte (*/n, a-b/n, a/n), Listen, Namen (jan, mon); zusätzlich L im Tag und n#k/nL im
+    Wochentag, wie Healthchecks sie kennt."""
+    fields = expr.split()
+    if len(fields) != 5:
+        raise JobError('Zeitplan: Cron mit 5 Feldern, z. B. "0 3 * * *" (täglich 3:00)')
+    for i, field in enumerate(fields):
+        what = _CRON_FIELDS[i][0]
+        for part in field.split(","):
+            if i == 2 and part.upper() == "L" or i == 4 and re.fullmatch(r"[0-7](#[1-5]|L)", part, re.I):
+                continue
+            rng, _, step = part.partition("/")
+            if step and (not step.isdigit() or not 1 <= int(step) <= _CRON_FIELDS[i][2]):
+                raise JobError(f"Zeitplan: {what} „{field}“ – Schritt nach / ungültig")
+            if rng == "*":
+                continue
+            a, dash, b = rng.partition("-")
+            if not a or (dash and not b):
+                raise JobError(f"Zeitplan: {what} „{field}“ ist kein gültiger Wert")
+            if dash and _cron_num(a, i, field) > _cron_num(b, i, field):
+                raise JobError(f"Zeitplan: {what} „{field}“ – Bereich rückwärts")
+            _cron_num(a, i, field)
+
+
+def _cron_num(v: str, i: int, field: str) -> int:
+    what, lo, hi = _CRON_FIELDS[i]
+    n = _CRON_NAMES[i].get(v.lower()) if v.isalpha() else (int(v) if v.isdigit() else None)
+    if n is None or not lo <= n <= hi:
+        raise JobError(f"Zeitplan: {what} „{field}“ – erlaubt {lo}–{hi}")
+    return n
+
+
+def script_path(value: object) -> str:
+    """Optionaler Pfad zum Skript (mit Argumenten) für die fertigen Befehle der Anleitung.
+
+    Absolut, eine Zeile, ohne ' (steht in einfachen Anführungszeichen) und ohne % (Cron macht daraus einen Zeilenumbruch)."""
+    s = str(value or "").strip()
+    if not s:
+        return ""
+    if len(s) > 300 or not s.startswith("/") or any(ch in s for ch in "'%\n\r\t") or not s.isprintable():
+        raise JobError("Pfad zum Skript: absolut (beginnt mit /), eine Zeile, ohne ' und %")
+    return s
+
+
 def human(sec: int | None) -> str:
     """3600 → 1h, 5400 → 90m, 86400 → 1d (für das Bearbeiten-Formular)."""
     if not sec:
@@ -133,6 +189,8 @@ def build(d: dict, tz: str, current: dict | None = None, extra_tags: dict | None
         oncalendar = re.search(r"[0-9*]|\b(minutely|hourly|daily|weekly|monthly|quarterly|semiannually|yearly|annually)\b", schedule)
         if not schedule or len(schedule) > 100 or (len(schedule.split()) != 5 and not oncalendar):
             raise JobError('Zeitplan: Cron mit 5 Feldern, z. B. "0 3 * * *" (täglich 3:00)')
+        if len(schedule.split()) == 5 and not re.search(r"[:.]", schedule):  # OnCalendar enthält : oder .
+            cron_check(schedule)
         body.update(schedule=schedule, tz=str(d.get("tz") or tz))
     else:
         body["timeout"] = _dur(d.get("period"), "Intervall")

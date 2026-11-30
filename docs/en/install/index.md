@@ -58,7 +58,7 @@ docker compose logs status | grep Einrichtungscode
 ```
 
 If a secret is missing, the app starts anyway and says in the log and in the browser which value is missing and how to
-create it. An e-mail address or an SMTP server is not needed for the installation.
+create it. An e-mail address or an SMTP server is not needed for the installation; you can enter the mail server later in the interface.
 
 ## The setup assistant
 
@@ -67,9 +67,9 @@ Open `http://<server>:8088` and create the admin account with the setup code (e-
 
 1. **Account** – created.
 2. **Basics** – are all secrets there, are the data folders writable? If a secret is missing, the assistant shows a freshly generated line to copy into `.env`; for other problems the cause and the command that fixes it.
-3. **Healthchecks** – “Set up” creates your login in Healthchecks (e-mail and password of your account), a project and the keys. Until then Healthchecks waits (`docker compose ps` shows it as “starting”). If Healthchecks runs elsewhere: enter its address, API key and ping key.
-4. **Beszel** – connects with the superuser from `.env`; optionally “Set up” creates your own Beszel login. If Beszel runs elsewhere: enter its address and superuser.
-5. **Notifications** (optional) – mail, push, Signal.
+3. **Healthchecks** – set up by the app when you create the first account: your login (e-mail and password of your account), a project and the keys. If a secret was still missing then, the “Set up” button does it later. Until then Healthchecks waits (`docker compose ps` shows it as “starting”). If Healthchecks runs elsewhere: enter its address, API key and ping key.
+4. **Beszel** – connects with the superuser from `.env`; your own login (e-mail and password of your account) is created with the first account, otherwise by the “Set up” button. If Beszel runs elsewhere: enter its address and superuser.
+5. **Notifications** (optional) – mail server right in the interface, push, Signal.
 6. **First host** – run the command from **System → Add host** on every machine.
 
 !!! tip "The server is a host, too"

@@ -6,6 +6,30 @@ mit Quellcode, Installationspaket, `compose.yaml`, `env.example`, `install.sh`, 
 
 ## Unveröffentlicht
 
+### Oberfläche
+- **Mailserver in der Oberfläche** (System → Benachrichtigungen): Server, Verschlüsselung, Benutzer, Passwort, Absender.
+  Gespeichert wird erst nach erfolgreicher Anmeldung am Server, danach geht eine Testmail raus; das Passwort zeigt die
+  Oberfläche nie wieder an. Steht `SMTP_HOST` in `.env`, gilt `.env` (nur Anzeige). Gilt nur für QuietBoard.
+- **Benutzerverwaltung:** Liste mit Rolle und letzter Anmeldung; je Konto Name und Rolle ändern, Passwort zurücksetzen
+  (Einmal-Passwort, Sitzungen enden), löschen. **Einladungen** per Mail oder Link: die Person wählt ihr Passwort selbst,
+  der Link gilt einmal und 7 Tage (Token nur als Hash gespeichert, im Fragment der Adresse – nicht im Log).
+- **Cron-Prüfung beim Tippen** mit Beschreibung in Worten und den nächsten drei Läufen; **Hilfe-Fenster** zum Erstellen
+  (alle x Minuten, stündlich, täglich, an Wochentagen, monatlich). Der Server prüft mit denselben Regeln.
+- **Job-Anleitung:** Befehle lassen sich teilweise markieren; optionaler **Pfad zum Skript** (beim Job gespeichert oder
+  direkt in der Anleitung) liefert fertige Befehle: Test mit `sudo hc run`, Cronjob mit dem Zeitplan des Jobs in einem
+  Befehl, wahlweise systemd-Service und -Timer.
+- **Host hinzufügen** schließt sich, sobald der neue Host sich angemeldet hat, und meldet ihn; dazu ein Knopf „Schließen“.
+
+### Einrichtung
+- Beim Anlegen des ersten Kontos legt die App die Logins in **Healthchecks und Beszel** gleich mit an (Mail und
+  Passwort des Kontos), sofern `HC_SECRET_KEY` und `BESZEL_ADMIN_PASSWORD` schon in `.env` stehen. Nicht, wenn `.env`
+  einen eigenen Login vorgibt (`ADMIN_EMAIL`/`ADMIN_PASSWORD`). Sonst bleibt der Knopf im Assistenten.
+
+### Behoben
+- Alte `.env` mit `ADMIN_EMAIL`/`ADMIN_PASSWORD` und frisch aufgesetztes Beszel: Beszel legte seinen Superuser mit
+  `BESZEL_ADMIN_*` an, die App meldete sich mit `ADMIN_*` an und blieb bei „Quelle gestört: beszel“. Die App probiert
+  jetzt beide.
+
 ## 0.9.5 – 2026-11-30
 
 ### Fünf Dienste, Einrichtung über den Assistenten

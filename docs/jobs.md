@@ -18,11 +18,12 @@ Ein **Job** ist alles, was regelmäßig laufen soll: Backups, Synchronisationen,
     | Andere Software mit Ping-URL (Backrest …) | Aufruf einer Adresse |
 
 2. **Host** und **Name** (z. B. `docker01` und `restic-offsite`). Daraus entsteht der Job `docker01/restic-offsite`.
-3. **Wann läuft er?** Zu festen Zeiten (Cron, z. B. `0 3 * * *` = täglich 3:00) oder regelmäßig alle x Zeit (`12h`, `1d`).
+3. **Wann läuft er?** Zu festen Zeiten (Cron, z. B. `0 3 * * *` = täglich 3:00) oder regelmäßig alle x Zeit (`12h`, `1d`). Beim Tippen prüft QuietBoard den Cron-Ausdruck und zeigt ihn in Worten samt den nächsten drei Läufen; **Hilfe…** öffnet ein Fenster, in dem du Häufigkeit, Wochentage und Uhrzeit wählst und den Ausdruck übernimmst.
 4. **Darf dauern:** wie lange er nach dem geplanten Start brauchen darf, bevor es Alarm gibt (`2h`).
 5. **Priorität:** *kritisch* und *normal* melden sich per Push/Mail, *info* wird nur angezeigt.
+6. **Pfad zum Skript** (optional, z. B. `/usr/local/bin/backup.sh --full`): damit sind die Befehle in der Anleitung gleich fertig.
 
-Nach dem Anlegen zeigt QuietBoard genau, was auf dem Host, in Proxmox oder in der anderen Software einzutragen ist – mit Kopieren-Knöpfen. Dieselbe Anleitung steht später in jeder aufgeklappten Job-Zeile unter *So meldet sich dieser Job*. Dort lassen sich Jobs auch **bearbeiten**, **pausieren** und **löschen**.
+Nach dem Anlegen zeigt QuietBoard genau, was auf dem Host, in Proxmox oder in der anderen Software einzutragen ist – mit Kopieren-Knöpfen. Für Skripte auf einem Host sind das: einmal testen (`sudo hc run …`), den Cronjob mit dem Zeitplan des Jobs in einem Befehl anlegen (`/etc/cron.d/…`) oder wahlweise Service und Timer für systemd. Für Cron muss das Paket `cron` installiert sein – schlanke Systeme wie Debian-Cloud-Images haben es nicht (`sudo apt install cron`); systemd-Timer gehen überall. Den Pfad zum Skript kannst du auch direkt in der Anleitung eintragen; die Befehle lassen sich auch teilweise markieren. Dieselbe Anleitung steht später in jeder aufgeklappten Job-Zeile unter *So meldet sich dieser Job*. Dort lassen sich Jobs auch **bearbeiten**, **pausieren** und **löschen**.
 
 Ein neuer Job steht auf „neu“, bis er sich das erste Mal meldet.
 
