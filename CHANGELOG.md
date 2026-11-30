@@ -6,6 +6,8 @@ mit Quellcode, Installationspaket, `compose.yaml`, `env.example`, `install.sh`, 
 
 ## Unveröffentlicht
 
+## 0.9.6 – 2026-11-30
+
 ### Oberfläche
 - **Mailserver in der Oberfläche** (System → Benachrichtigungen): Server, Verschlüsselung, Benutzer, Passwort, Absender.
   Gespeichert wird erst nach erfolgreicher Anmeldung am Server, danach geht eine Testmail raus; das Passwort zeigt die
