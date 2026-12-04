@@ -6,6 +6,8 @@ mit Quellcode, Installationspaket, `compose.yaml`, `env.example`, `install.sh`, 
 
 ## Unveröffentlicht
 
+## 0.9.8 – 2026-12-04
+
 ### Oberfläche
 - **Behoben: Vorlage beim Job anlegen griff nur halb.** Wer nach dem ersten Tippen die Vorlage wechselte (z. B. auf
   „Proxmox VE“), behielt die alten Werte der vorigen Vorlage in den Feldern – vor allem „Wie meldet er sich?“ blieb auf
