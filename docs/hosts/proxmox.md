@@ -9,6 +9,13 @@ In der App: *Jobs → + Job anlegen* → Vorlage **Proxmox VE: Backup-Job (vzdum
 - **Proxmox-Host:** ein Name für diese PVE/PBS-Instanz, z. B. `pve` oder `pbs`. Er steht später auch in der Webhook-Adresse.
 - **Zeitplan:** wann der Job in Proxmox startet (Cron, z. B. `0 1 * * *`), **Darf dauern:** wie lange er höchstens braucht.
 - **Ereignis:** `vzdump` (PVE-Backup) oder `verify`, `gc`, `prune`, `sync` (PBS). Optional nur eine bestimmte Job-ID oder einen Datastore.
+- **Job-ID** (PVE): *Datacenter → Backup → Job bearbeiten → Erweitert → Job-ID*, z. B. `backup-1a2b3c4d-5e6f`. Nötig,
+  wenn mehrere Backup-Jobs auf einem PVE laufen und jeder seinen eigenen Job in QuietBoard bekommen soll. Ohne Job-ID
+  meldet jeder vzdump-Lauf dieses Hosts den Job.
+
+!!! note "„Jetzt ausführen“ schickt keine Job-ID"
+    Startet man einen Backup-Job in PVE von Hand, fehlt die Job-ID in der Meldung. Ein Job mit Job-ID wird dann nicht
+    gemeldet (der Lauf steht trotzdem unter *Meldungen*); erst der geplante Lauf zeigt, ob die Zuordnung stimmt.
 
 Nach dem Anlegen zeigt die App die fertig ausgefüllten Werte für den Webhook (Schritt 2) mit Kopieren-Knöpfen.
 
