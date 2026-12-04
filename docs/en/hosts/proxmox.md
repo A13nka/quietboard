@@ -9,6 +9,13 @@ In the app: *Jobs → + Add job* → template **Proxmox VE: backup job (vzdump)*
 - **Proxmox host:** a name for this PVE/PBS instance, e.g. `pve` or `pbs`. It also appears in the webhook address later.
 - **Schedule:** when the job starts in Proxmox (cron, e.g. `0 1 * * *`); **may take:** how long it takes at most.
 - **Event:** `vzdump` (PVE backup) or `verify`, `gc`, `prune`, `sync` (PBS). Optionally only a specific job ID or datastore.
+- **Job ID** (PVE): *Datacenter → Backup → edit job → Advanced → Job ID*, e.g. `backup-1a2b3c4d-5e6f`. Needed when
+  several backup jobs run on one PVE and each should get its own job in QuietBoard. Without a job ID, every vzdump run
+  of this host reports the job.
+
+!!! note "“Run now” sends no job ID"
+    When you start a backup job in PVE by hand, the notification has no job ID. A job with a job ID is then not
+    reported (the run still shows under *Messages*); only the scheduled run shows whether the match is right.
 
 After creating it, the app shows the filled-in values for the webhook (step 2) with copy buttons.
 

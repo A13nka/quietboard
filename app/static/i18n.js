@@ -143,6 +143,8 @@ window.I18N_EN = {
   "Notiz (optional)": "Note (optional)",
   "Nur Datastore (optional)": "Only datastore (optional)",
   "Nur Job-ID (optional)": "Only job ID (optional)",
+  "Steht in PVE unter Datacenter → Backup → Job bearbeiten → Erweitert. Mit Job-ID meldet nur der geplante Lauf – „Jetzt ausführen“ schickt keine Job-ID mit.": "In PVE under Datacenter → Backup → edit job → Advanced. With a job ID only the scheduled run reports – “Run now” sends no job ID.",
+  "„Jetzt ausführen“ im Backup-Job schickt keine Job-ID mit: Hat dieser Job eine Job-ID, meldet ihn erst der geplante Lauf.": "“Run now” on the backup job sends no job ID: if this job has a job ID, only the scheduled run reports it.",
   "Nur in der installierten App: Teilen → „Zum Home-Bildschirm“, dann von dort öffnen.": "Only in the installed app: Share → “Add to Home Screen”, then open it from there.",
   "Oder in einem systemd-Service:": "Or in a systemd service:",
   "Optional vor <code>bash</code>: <code>QB_HOST=name</code>, <code>QB_AGENT_MODE=binary</code>, <code>QB_SECURITY_UPDATES=0</code>. Synology wird erkannt (vorhandener Agent bleibt). Der Befehl enthält einen Zugangsschlüssel – nicht öffentlich teilen.": "Optional before <code>bash</code>: <code>QB_HOST=name</code>, <code>QB_AGENT_MODE=binary</code>, <code>QB_SECURITY_UPDATES=0</code>. Synology is detected (an existing agent is kept). The command contains an access key – do not share it publicly.",

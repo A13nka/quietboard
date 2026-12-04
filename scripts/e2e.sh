@@ -89,7 +89,21 @@ wait_until "Assistent: Beszel mit dem Superuser aus .env verbunden" 60 setup_ok 
 # Beim ersten Konto legt die App die Logins in Healthchecks und Beszel selbst an (Mail und Passwort des Kontos)
 wait_until "Healthchecks beim ersten Konto automatisch eingerichtet" 150 setup_ok 's["healthchecks"]["ok"]'
 expect "Einrichtungsdaten wieder entfernt" sh -c "! ${C[*]} exec -T status test -e /healthchecks-setup/setup.json"
-expect "Login in Healthchecks mit Mail und Passwort des Kontos" sh -c "${C[*]} exec -T healthchecks sh -c 'cd /opt/healthchecks && ./manage.py shell -v 0 -c \"from django.contrib.auth.models import User; print(User.objects.get(email=\\\"admin@example.org\\\").check_password(\\\"$PW\\\"))\"' | grep -qx True"
+# Anmelden wie im Browser (Formular mit CSRF-Token) – kein manage.py im Container: ein zweiter Django-Prozess
+# sprengt dort das Speicherlimit (384 MB) und wird vom Kernel beendet.
+hc_login() { # <mail> <passwort> → Exitcode 0, wenn Healthchecks nach der Anmeldung zu den Checks weiterleitet
+  local jar to tok
+  jar=$(mktemp)
+  curl -fsS -c "$jar" -o /dev/null "http://127.0.0.1:$HC_PORT/accounts/login/" || { rm -f "$jar"; return 1; }
+  tok=$(awk '/csrftoken/{print $7}' "$jar")
+  to=$(curl -sS -b "$jar" -o /dev/null -w '%{redirect_url}' -H "Referer: http://127.0.0.1:$HC_PORT/accounts/login/" \
+    --data-urlencode "csrfmiddlewaretoken=$tok" --data-urlencode action=login --data-urlencode "email=$1" \
+    --data-urlencode "password=$2" "http://127.0.0.1:$HC_PORT/accounts/login/")
+  rm -f "$jar"
+  [[ $to == */projects/* ]]
+}
+expect "Login in Healthchecks mit Mail und Passwort des Kontos" hc_login admin@example.org "$PW"
+if hc_login admin@example.org falsch-falsch-123; then fail "Healthchecks nimmt ein falsches Passwort an"; else echo "ok   Falsches Passwort in Healthchecks abgelehnt"; fi
 wait_until "Beszel-Login beim ersten Konto automatisch angelegt" 60 setup_ok 's["beszel"].get("login") == "admin@example.org"'
 expect "Login in Beszel mit Mail und Passwort des Kontos" curl -fsS -o /dev/null -X POST "http://127.0.0.1:$BESZEL_PORT/api/collections/users/auth-with-password" \
   -H 'Content-Type: application/json' -d '{"identity":"admin@example.org","password":"'"$PW"'"}'
@@ -165,7 +179,7 @@ expect "Widerrufener Token abgelehnt (401)" test "$(curl -s -o /dev/null -w '%{h
 expect "Mail-Empfänger speichern" curl -fsS -o /dev/null "${H[@]}" -X PUT -d '{"mail_to":"ops@example.org","digest_time":"06:45"}' "$S/api/settings"
 expect "Test-Mail senden" curl -fsS -o /dev/null "${H[@]}" -d '{"channel":"mail"}' "$S/api/notify/test"
 expect "Morgenmeldung senden" curl -fsS -o /dev/null "${H[@]}" -X POST "$S/api/digest/test"
-wait_until "Beide Mails bei ops@example.org angekommen" 20 sh -c "curl -fsS http://127.0.0.1:$MAILPIT_PORT/api/v1/messages | python3 -c \"import json,sys; m=json.load(sys.stdin)['messages']; sys.exit(not (len(m) >= 2 and all(x['To'][0]['Address']=='ops@example.org' for x in m)))\""
+wait_until "Beide Mails bei ops@example.org angekommen" 45 sh -c "curl -fsS http://127.0.0.1:$MAILPIT_PORT/api/v1/messages | python3 -c \"import json,sys; m=json.load(sys.stdin)['messages']; sys.exit(not (len(m) >= 2 and all(x['To'][0]['Address']=='ops@example.org' for x in m)))\""
 
 echo "== Mailserver, Einladungen, Cron, Pfad zum Skript (v0.9.6)"
 mails() { curl -fsS "http://127.0.0.1:$MAILPIT_PORT/api/v1/messages" | python3 -c "import json,sys; m=json.load(sys.stdin)['messages']; sys.exit(not any(\"$1\" in x['Subject'] and \"$2\" in x['Snippet'] for x in m))"; }

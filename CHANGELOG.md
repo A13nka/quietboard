@@ -6,6 +6,16 @@ mit Quellcode, Installationspaket, `compose.yaml`, `env.example`, `install.sh`, 
 
 ## Unveröffentlicht
 
+### Oberfläche
+- **Behoben: Vorlage beim Job anlegen griff nur halb.** Wer nach dem ersten Tippen die Vorlage wechselte (z. B. auf
+  „Proxmox VE“), behielt die alten Werte der vorigen Vorlage in den Feldern – vor allem „Wie meldet er sich?“ blieb auf
+  „Helfer hc“. Der Job entstand dann als Skript-Job, und der Proxmox-Webhook traf ihn nie. Jetzt übernimmt der Wechsel
+  die Werte der Vorlage; Host und Name bleiben.
+- **Proxmox-Jobs:** Das Formular und die Anleitung sagen, wo die Job-ID steht (PVE: Backup-Job → Erweitert) und dass
+  „Jetzt ausführen“ in PVE keine Job-ID mitschickt – ein Job mit Job-ID meldet sich dann erst beim geplanten Lauf.
+- **Cron-Hilfe:** Bei „an bestimmten Wochentagen“ ist kein Tag mehr vorab angehakt (vorher Mo–Fr; wer nur So
+  anklickte, bekam So–Fr).
+
 ## 0.9.7 – 2026-11-30
 
 ### Installation
