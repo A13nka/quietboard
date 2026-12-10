@@ -1436,6 +1436,29 @@ def _sh_quote(v: str) -> str:
 
 
 _LOCAL_NAMES = ("localhost", "127.0.0.1", "::1")
+# Adresse der App für Hosts: nur Schema, Name und Port – sie landet in einem Shell-Befehl
+_HOST_URL = re.compile(r"https?://(?:[A-Za-z0-9.-]{1,253}|\[[0-9A-Fa-f:.]{2,45}\])(?::[0-9]{1,5})?")
+
+
+def host_url() -> str:
+    """Eigene Adresse für Hosts (System → Host hinzufügen oder HOST_URL in .env). Nötig, wenn die App im Browser unter
+    einer Adresse läuft, die Hosts nicht erreichen, z. B. hinter Cloudflare Access."""
+    u = str(STORE.get_setting("host_url") or E("HOST_URL", "")).strip().rstrip("/")
+    return u if _HOST_URL.fullmatch(u) else ""
+
+
+def hosts_base(request: Request) -> str:
+    return host_url() or str(request.base_url).rstrip("/")
+
+
+def hub_url(base: str) -> str:
+    """Beszel, wie die Agents es erreichen. Mit eigener Adresse für Hosts gilt deren Name: BESZEL_PUBLIC_URL ist dann
+    die Adresse für den Browser. Bei https bleibt BESZEL_PUBLIC_URL, dort passt der Standard-Port nicht."""
+    u = urlparse(base)
+    name = f"[{u.hostname}]" if ":" in (u.hostname or "") else u.hostname
+    if BESZEL_PUBLIC and not (host_url() and u.scheme == "http"):
+        return BESZEL_PUBLIC
+    return f"{u.scheme}://{name}:{E('BESZEL_PORT', '8090')}"
 
 
 def ping_base(base: str) -> str:
@@ -1468,7 +1491,7 @@ async def install_host_script(request: Request):
         raise HTTPException(403, "Mit einem Host-Token gibt es keinen Installer – Befehl aus „Host hinzufügen“ verwenden")
     if not (CREDS.hc_ping_key and CREDS.agent_token and CREDS.hub_key):
         raise HTTPException(503, "Healthchecks/Beszel noch nicht eingerichtet")
-    base = str(request.base_url).rstrip("/")
+    base = hosts_base(request)
     presented = request.headers.get("authorization", "").removeprefix("Bearer ").strip() or request.headers.get("x-token", "")
     values = {
         "QB_PING_BASE": ping_base(base),
@@ -1479,7 +1502,7 @@ async def install_host_script(request: Request):
         "QB_INGEST_TOKEN": INGEST_TOKEN if who["kind"] == "legacy" else "",
         "QB_REGISTER_URL": f"{base}/api/install/register",
         "QB_INSTALL_TOKEN": presented,
-        "QB_HUB_URL": BESZEL_PUBLIC or f"{urlparse(base).scheme}://{urlparse(base).hostname}:8090",
+        "QB_HUB_URL": hub_url(base),
         "QB_AGENT_KEY": CREDS.hub_key,
         "QB_AGENT_TOKEN": CREDS.agent_token,
     }
@@ -1546,7 +1569,7 @@ async def install_token(request: Request):
     """Admin: kurzlebiges Installer-Token (1 h) und den fertigen Befehl für „Host hinzufügen“."""
     me = require_admin(request)
     token, expires = STORE.create_installer_token(str(me.get("email") or me.get("id")))
-    base = str(request.base_url).rstrip("/")
+    base = hosts_base(request)
     cmd = f'curl -fsSL -H "Authorization: Bearer {token}" {base}/api/install/host.sh | bash'
     return {"command": cmd, "expires": dt.datetime.fromtimestamp(expires, TZ).isoformat(timespec="seconds")}
 
@@ -1557,7 +1580,7 @@ async def api_agent(request: Request):
     require_admin(request)
     if not (CREDS.agent_token and CREDS.hub_key):
         raise HTTPException(503, CREDS.errors.get("beszel", "Beszel noch nicht eingerichtet"))
-    return {"hub_url": BESZEL_PUBLIC or BESZEL_URL, "key": CREDS.hub_key, "token": CREDS.agent_token}
+    return {"hub_url": hub_url(host_url()) if host_url() else BESZEL_PUBLIC or BESZEL_URL, "key": CREDS.hub_key, "token": CREDS.agent_token}
 
 
 @app.get("/api/check/{uuid}/log")
@@ -2091,6 +2114,7 @@ def _settings() -> dict:
         "channels": {"mail": bool(SMTP["host"]), "push": bool(VAPID), "signal": bool(SIGNAL_NUMBER and SIGNAL_RECIPIENT)},
         "language": i18n.lang(),
         "job_alerts": job_alerts_mode(),
+        "host_url": host_url(),
         "legacy_ingest_token": legacy_ingest_allowed(),
         "hc_channels_backup": (DATA / HC_CHANNELS_BACKUP).exists(),
     }
@@ -2155,6 +2179,11 @@ async def settings_put(request: Request):
         if b["language"] not in i18n.LANGUAGES:
             raise HTTPException(400, "Sprache: de oder en")
         STORE.set_setting("language", b["language"])
+    if "host_url" in b:
+        u = str(b["host_url"] or "").strip().rstrip("/")
+        if u and (not _HOST_URL.fullmatch(u) or urlparse(u).hostname in _LOCAL_NAMES):
+            raise HTTPException(400, "Adresse für Hosts: http://name:port oder https://name, ohne Pfad und nicht localhost")
+        STORE.set_setting("host_url", u)
     if "legacy_ingest_token" in b:
         if not isinstance(b["legacy_ingest_token"], bool):
             raise HTTPException(400, "legacy_ingest_token: true oder false")
@@ -2398,18 +2427,27 @@ async def host_settings_put(name: str, request: Request):
 
 
 @app.delete("/api/hosts/{name}")
-async def host_delete(name: str, request: Request):
+async def host_delete(name: str, request: Request, id: str = ""):
     """Host vergessen: aus Beszel entfernen, Update-Berichte und Einstellungen löschen. Agent vorher deinstallieren,
-    sonst meldet er sich mit dem Universal-Token gleich wieder an."""
+    sonst meldet er sich mit dem Universal-Token gleich wieder an.
+    Steht der Name in Beszel mehrfach, geht nur der Eintrag mit dieser id weg; Berichte und Einstellungen bleiben für den
+    anderen. Ohne id gibt es dann 409, damit nicht der richtige samt Verlauf verschwindet."""
     require_admin(request)
     if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", name):
         raise HTTPException(400, "Ungültiger Hostname")
-    removed = False
+    if id and not re.fullmatch(r"[A-Za-z0-9]{1,32}", id):
+        raise HTTPException(400, "Ungültige id")
+    removed, left = False, 0
     if not DEMO:
         try:
-            removed = await bootstrap.delete_beszel_system(BESZEL_URL, *engines.beszel_admin(), name)
+            removed, left = await bootstrap.delete_beszel_system(BESZEL_URL, *engines.beszel_admin(), name, id)
+        except bootstrap.AmbiguousSystem:
+            raise HTTPException(409, "Den Host gibt es in Beszel mehrfach – Seite neu laden und den Eintrag einzeln entfernen") from None
         except Exception as exc:
             raise HTTPException(502, f"Beszel: {type(exc).__name__}") from None
+    if left:  # ein gleichnamiger Eintrag bleibt: Berichte, Freigaben und Einstellungen gehören jetzt zu ihm
+        await refresh(fresh=True)
+        return {"ok": True, "beszel": removed, "left": left}
     for key in [k for k, u in updates.items() if u["host"] == name]:
         updates.pop(key)
     _save("updates.json", updates)
@@ -2419,7 +2457,7 @@ async def host_delete(name: str, request: Request):
     if hs.pop(name, None) is not None:
         STORE.set_setting("hosts", hs)
     await refresh(fresh=True)
-    return {"ok": True, "beszel": removed}
+    return {"ok": True, "beszel": removed, "left": 0}
 
 
 @app.get("/api/hosts/install-command")
@@ -2430,7 +2468,7 @@ async def host_install_command(request: Request):
     me = require_admin(request)
     if not (CREDS.hc_ping_key and CREDS.agent_token and CREDS.hub_key):
         raise HTTPException(503, "Healthchecks/Beszel noch nicht eingerichtet")
-    base = str(request.base_url).rstrip("/")
+    base = hosts_base(request)
     expires = None
     if legacy_ingest_allowed() and INGEST_TOKEN:
         token = INGEST_TOKEN
@@ -2438,7 +2476,9 @@ async def host_install_command(request: Request):
         token, exp = STORE.create_installer_token(str(me.get("email") or me.get("id")))
         expires = dt.datetime.fromtimestamp(exp, TZ).isoformat(timespec="seconds")
     cmd = f'curl -fsSL -H "Authorization: Bearer {token}" {base}/api/install/host.sh | bash'
-    return {"command": cmd, "base": base, "expires": expires}
+    # Über Cloudflare Access geöffnet: Unter dieser Adresse bekäme der Host die Anmeldeseite statt des Skripts
+    blocked = me.get("via") == "access" and not host_url()
+    return {"command": cmd, "base": base, "expires": expires, "host_url": host_url(), "blocked": blocked}
 
 
 # ---------------------------------------------------------------- Einrichtungsassistent
@@ -2778,7 +2818,7 @@ def _uuid_ok(uuid: str) -> None:
 async def jobs_help(request: Request):
     """Alles, was die Oberfläche für Anleitungen braucht (Ping-Adresse, Webhook, bekannte Hosts)."""
     require_admin(request)
-    base = str(request.base_url).rstrip("/")
+    base = hosts_base(request)
     hosts = sorted({h["name"] for h in state["hosts"]} | {c["host"] for c in state["checks"] if c.get("host")})
     ping = ping_base(base)
     return {

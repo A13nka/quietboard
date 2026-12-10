@@ -38,7 +38,7 @@ Priorities in the API keep their German names: `kritisch` (critical), `normal`, 
 | `GET` · `PUT` · `DELETE /api/checks/{uuid}` | admin | read a job (form values) · change · delete |
 | `GET /api/config/export` | admin | jobs and host settings as YAML (`checks.yaml` format) |
 | `POST /api/config/import` | admin | `{"yaml": "...", "dry": true}` – preview or create/update, never deletes |
-| `PUT /api/hosts/{name}/settings` · `DELETE /api/hosts/{name}` | admin | `{"always_on": bool, "links": [{"label","url"}]}` · remove a host (Beszel, updates, settings) |
+| `PUT /api/hosts/{name}/settings` · `DELETE /api/hosts/{name}` | admin | `{"always_on": bool, "links": [{"label","url"}]}` · remove a host (Beszel, updates, settings); `?id=` picks the entry if the name exists more than once in Beszel (otherwise 409) |
 | `GET/POST /api/tokens` · `DELETE /api/tokens/{id}` | all | own API tokens (admins see all) |
 | `GET /api/jobs/help` | admin | ping address, webhook address, token, known hosts (for guides) |
 | `POST /api/checks/{uuid}/pause\|resume` | admin | pause/resume a check |

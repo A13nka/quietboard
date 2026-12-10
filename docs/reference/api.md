@@ -36,7 +36,7 @@ Alle Funktionen der Oberfläche laufen über diese API. Basis: `http://<server>:
 | `GET` · `PUT` · `DELETE /api/checks/{uuid}` | Admin | Job lesen (Formularwerte) · ändern · löschen |
 | `GET /api/config/export` | Admin | Jobs und Host-Einstellungen als YAML (`checks.yaml`-Format) |
 | `POST /api/config/import` | Admin | `{"yaml": "...", "dry": true}` – Vorschau bzw. anlegen/aktualisieren, löscht nie |
-| `PUT /api/hosts/{name}/settings` · `DELETE /api/hosts/{name}` | Admin | `{"always_on": bool, "links": [{"label","url"}]}` · Host entfernen (Beszel, Updates, Einstellungen) |
+| `PUT /api/hosts/{name}/settings` · `DELETE /api/hosts/{name}` | Admin | `{"always_on": bool, "links": [{"label","url"}]}` · Host entfernen (Beszel, Updates, Einstellungen); `?id=` wählt den Eintrag, wenn der Name in Beszel mehrfach steht (sonst 409) |
 | `GET/POST /api/tokens` · `DELETE /api/tokens/{id}` | alle | eigene API-Tokens (Admins sehen alle) |
 | `GET /api/jobs/help` | Admin | Ping-Adresse, Webhook-Adresse, Token, bekannte Hosts (für Anleitungen) |
 | `POST /api/checks/{uuid}/pause\|resume` | Admin | Check pausieren/fortsetzen |

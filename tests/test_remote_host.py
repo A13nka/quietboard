@@ -167,24 +167,45 @@ def test_failure_is_reported(tmp_path, server):
 
 
 def test_reboot_reports_first_then_reboots(tmp_path, server):
+    booted(tmp_path, "3")
     out, calls = run(tmp_path, server, {"QB_REMOTE_REBOOT": "yes"}, job={"id": "ab12", "action": "reboot"})
     assert out.returncode == 0, out.stderr
     assert server["result"]["status"] == "done"
     assert calls.strip().startswith("shutdown -r +1")
-    assert (tmp_path / "state" / "rebooting").exists()
+    assert (tmp_path / "run" / "qb-remote-rebooting").exists()
 
 
-def test_reports_once_after_requested_reboot(tmp_path, server):
-    (tmp_path / "run").mkdir()
-    run(tmp_path, server, {"QB_REMOTE_REBOOT": "yes"}, job={"id": "ab12", "action": "reboot"})
-    out, calls = run(tmp_path, server, {"QB_REMOTE_REBOOT": "yes"})  # noch vor dem Neustart: kein Bericht
-    assert "updates-report" not in calls
-    (tmp_path / "run" / "qb-remote-rebooting").unlink()  # /run ist nach dem Neustart leer
-    out, calls = run(tmp_path, server, {"QB_REMOTE_REBOOT": "yes"})
+def booted(tmp_path, n="0"):
+    (tmp_path / "run").mkdir(exist_ok=True)
+    (tmp_path / "run" / "qb-remote-booted").write_text(n)
+
+
+@pytest.mark.parametrize("conf", [{"QB_REMOTE_REBOOT": "yes"}, {}])
+def test_reports_once_after_every_boot(tmp_path, server, conf):
+    """Auch nach einem Neustart von Hand und ohne Freigaben: ein frischer Bericht, danach keiner mehr."""
+    (tmp_path / "run").mkdir()  # /run ist nach dem Neustart leer
+    out, calls = run(tmp_path, server, conf)
     assert out.returncode == 0, out.stderr
     assert calls.splitlines() == ["updates-report"]
-    out, calls = run(tmp_path, server, {"QB_REMOTE_REBOOT": "yes"})
+    out, calls = run(tmp_path, server, conf)
     assert calls == ""
+    if not conf:
+        assert server["seen"] == []  # nichts freigegeben: fragt weiter nicht nach
+
+
+def test_no_report_before_requested_reboot(tmp_path, server):
+    booted(tmp_path, "3")
+    run(tmp_path, server, {"QB_REMOTE_REBOOT": "yes"}, job={"id": "ab12", "action": "reboot"})
+    (tmp_path / "run" / "qb-remote-booted").unlink()
+    out, calls = run(tmp_path, server, {"QB_REMOTE_REBOOT": "yes"})
+    assert "updates-report" not in calls
+
+
+def test_boot_report_gives_up_after_three_failures(tmp_path, server, monkeypatch):
+    (tmp_path / "run").mkdir()
+    monkeypatch.setitem(FAKES, "updates-report", '#!/bin/sh\necho "updates-report" >> "$CALLS"; exit 1\n')
+    seen = [run(tmp_path, server, {})[1] for _ in range(5)]
+    assert [bool(c) for c in seen] == [True, True, True, False, False]
 
 
 STATUS = """dlstatus:3:45.2632:Retrieving file 3 of 19

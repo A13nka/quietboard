@@ -25,14 +25,24 @@ Options before `bash`:
 | --- | --- |
 | `QB_HOST=nas` | name in QuietBoard (default: the existing name, for new hosts `hostname -s` in lower case) |
 | `QB_AGENT_MODE=binary` or `docker` | force the agent type (default: automatic) |
+| `QB_AGENT_MODE=keep` | do not touch the agent at all |
+| `QB_AGENT_REPLACE=1` | replace a foreign agent; extra drives of a container are carried over |
 | `QB_SECURITY_UPDATES=0` | do not set up automatic security updates |
 
 Example: `… | QB_HOST=pve QB_SECURITY_UPDATES=0 bash`
 
 Running it again is safe (it updates): the name and your own lines in `/etc/hc.conf` (e.g. `MAILCOW_DIR`) stay, and the
-agent binary is checked against its checksum. An existing `beszel-agent` container that QuietBoard did not create is
-replaced with a notice. The token in the command allows reporting to this server – do not share it publicly, and only
+agent binary is checked against its checksum. A Beszel agent that QuietBoard did not create (your own
+Compose stack, the Beszel installer) stays as it is, including extra drives and history. The token in the command allows reporting to this server – do not share it publicly, and only
 run the command in the LAN, through a VPN or over HTTPS ([Network](../install/network.md)).
+
+### Address for hosts
+
+The command uses the address at which you have the app open. If your hosts reach the server differently, e.g. through the
+home network or a VPN while you open the app on a domain with Cloudflare Access, enter it under **System → Add host →
+Address for hosts**, e.g. `http://10.20.0.1:8088` (or `HOST_URL` in `.env`). It is used for the command, the update reports
+and the Beszel hub (same name, port 8090); pings keep using `HC_PING_ENDPOINT` if set. Behind Cloudflare Access the app only
+shows the command once the address is set.
 
 !!! note "Agent and Docker"
     As a binary, the agent user `beszel` is added to the `docker` group so it can read container values. This group
@@ -105,3 +115,4 @@ Settings from the interface take precedence over `hosts:` in `checks.yaml`.
 
 1. [Uninstall](../install/backup.md#uninstall) on the host – otherwise the agent registers again right away.
 2. In the app: expand the host → *Settings* → **Remove host**. This deletes it in Beszel including its history, its update reports and its settings. Jobs of the host remain and can be deleted one by one under *Jobs*.
+   If a host is listed twice in Beszel, the button reads **Remove only this entry**: the other one keeps its history, jobs and permissions.

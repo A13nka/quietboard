@@ -326,3 +326,28 @@ def test_ensure_falls_back_to_second_superuser(monkeypatch, tmp_path):
     assert creds.beszel_ready and "beszel" not in creds.errors
     assert engines.beszel_admin(env) == (engines.BESZEL_DEFAULT_ADMIN, "neu")
     engines._BESZEL_WORKING.clear()
+
+
+def test_removing_a_duplicate_keeps_reports_of_the_other_entry(monkeypatch):
+    monkeypatch.setattr(main, "ALLOW_NO_AUTH", True)
+    monkeypatch.setattr(main.engines, "beszel_admin", lambda: ("a@example.org", "pw"))
+    main.flags["web01"] = {"reboot": False, "remote": {"update": "all", "reboot": True, "docker": False}}
+
+    async def no_refresh(**kw):
+        pass
+
+    monkeypatch.setattr(main, "refresh", no_refresh)
+    result = {"v": (True, 1)}
+
+    async def fake(url, mail, pw, name, sid):
+        if not sid:
+            raise main.bootstrap.AmbiguousSystem
+        return result["v"]
+
+    monkeypatch.setattr(main.bootstrap, "delete_beszel_system", fake)
+    c = TestClient(main.app)
+    assert c.delete("/api/hosts/web01").status_code == 409
+    assert c.delete("/api/hosts/web01?id=a%27b").status_code == 400
+    assert c.delete("/api/hosts/web01?id=abc").json()["left"] == 1 and "web01" in main.flags
+    result["v"] = (True, 0)
+    assert c.delete("/api/hosts/web01?id=abc").json()["left"] == 0 and "web01" not in main.flags
