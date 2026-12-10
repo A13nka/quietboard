@@ -6,6 +6,8 @@ mit Quellcode, Installationspaket, `compose.yaml`, `env.example`, `install.sh`, 
 
 ## Unveröffentlicht
 
+## 0.10.1 – 2026-12-10
+
 ### Behoben
 - **„Neustart nötig“ blieb nach einem Neustart von Hand stehen**, bis zum nächsten Tagesbericht. Der Host schickt jetzt
   nach jedem Neustart einen frischen Update-Bericht (`qb-remote`, etwa 2 min nach dem Start).
