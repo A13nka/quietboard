@@ -6,6 +6,8 @@ mit Quellcode, Installationspaket, `compose.yaml`, `env.example`, `install.sh`, 
 
 ## Unveröffentlicht
 
+## 0.10.0 – 2026-12-10
+
 ### Neu
 - **Updates aus der App** (Doku: Hosts → Updates aus der App): Unter Updates je Host „Sicherheitsupdates einspielen“,
   „Alle Updates einspielen“ und „Neu starten“. Die App schickt keine Befehle: Der Host fragt alle 5 min mit seinem
