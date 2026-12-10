@@ -50,6 +50,37 @@ Der Token wird nur einmal angezeigt; gespeichert ist nur eine Prüfsumme. Die Li
 
 Nicht zu verwechseln mit dem Zugangsschlüssel für Hosts (`INGEST_TOKEN`), mit dem Hosts ihre Berichte schicken.
 
+## Zweiter Faktor
+
+Heikle Aktionen bestätigst du mit einem zweiten Faktor: Updates auf Hosts auslösen
+([Updates aus der App](hosts/remote-updates.md)) und Faktoren hinzufügen oder entfernen. Das gilt auch, wenn du dich
+über Cloudflare Access anmeldest. Einrichten unter **System → Sicherheit**:
+
+- **Passkey** (Face ID, Touch ID, Windows Hello, Sicherheitsschlüssel): am sichersten, nichts abzutippen. Geht nur
+  über HTTPS, z. B. über Cloudflare oder einen Proxy mit Zertifikat. Gebunden ist der Passkey an die Adresse, unter
+  der du ihn eingerichtet hast.
+- **Authenticator-App** (z. B. 2FAS, Aegis, 1Password): 6-stelliger Code, geht auch ohne HTTPS. Jeder Code gilt nur
+  einmal.
+
+Richte am besten zwei ein, etwa einen Passkey auf dem Handy und die App als Reserve.
+
+**Erster Faktor:** Dafür brauchst du einen Einrichtungscode, der auf Anforderung im Server-Log steht. Eine
+übernommene Sitzung allein kann so keinen eigenen Faktor eintragen. Die App fragt ihn zuerst ab, danach kommt der
+QR-Code oder der Passkey:
+
+```bash
+docker compose logs status | grep "zweiten Faktor" | tail -1
+```
+
+Weitere Faktoren hinzufügen oder einen entfernen geht nur mit einem vorhandenen. Jede Änderung meldet QuietBoard
+über deine Kanäle. Nach fünf Fehlversuchen ist die Bestätigung für 15 Minuten gesperrt.
+
+**Alle Geräte verloren:** Faktoren im Container entfernen, danach wie beim ersten Mal neu einrichten:
+
+```bash
+docker compose exec status python -m app.mfa reset du@example.org
+```
+
 ## Passwort vergessen, Admin ausgesperrt
 
 Die Notfall-CLI im Container hilft:

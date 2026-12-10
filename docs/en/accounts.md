@@ -50,6 +50,36 @@ The token is shown only once; only a checksum is stored. The list shows when a t
 
 Not to be confused with the access key for hosts (`INGEST_TOKEN`), which hosts use to send their reports.
 
+## Second factor
+
+You confirm sensitive actions with a second factor: starting updates on hosts
+([Updates from the app](hosts/remote-updates.md)) and adding or removing factors. This also applies when you sign in
+through Cloudflare Access. Set it up under **System → Security**:
+
+- **Passkey** (Face ID, Touch ID, Windows Hello, security key): the most secure option, nothing to type. Only works
+  over HTTPS, e.g. via Cloudflare or a proxy with a certificate. The passkey is tied to the address where you set it
+  up.
+- **Authenticator app** (e.g. 2FAS, Aegis, 1Password): 6-digit code, also works without HTTPS. Each code works only
+  once.
+
+Best set up two, for example a passkey on your phone and the app as a backup.
+
+**First factor:** you need a setup code, which appears in the server log on request. That way a hijacked session
+alone cannot add its own factor. The app asks for it first, then shows the QR code or starts the passkey:
+
+```bash
+docker compose logs status | grep "zweiten Faktor" | tail -1
+```
+
+Adding more factors or removing one requires an existing factor. QuietBoard reports every change through your
+channels. After five failed attempts, confirmation is locked for 15 minutes.
+
+**Lost all devices:** remove the factors in the container, then set up again as the first time:
+
+```bash
+docker compose exec status python -m app.mfa reset you@example.org
+```
+
 ## Forgot password, admin locked out
 
 The emergency CLI in the container helps:

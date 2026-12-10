@@ -30,6 +30,7 @@ nav:
       - Proxmox VE and PBS: hosts/proxmox.md
       - Synology: hosts/synology.md
       - Other NAS: hosts/nas.md
+      - Updates from the app: hosts/remote-updates.md
   - Jobs and checks: jobs.md
   - Notifications: notifications.md
   - Accounts and sign-in: accounts.md

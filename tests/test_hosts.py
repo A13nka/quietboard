@@ -1,6 +1,7 @@
 """Shell-Helfer auf den Hosts und bei der Installation (laufen mit bash, ohne Netz nach außen)."""
 
 import http.server
+import shutil
 import subprocess
 import threading
 from pathlib import Path
@@ -105,6 +106,19 @@ def test_upgrade_check_changes_nothing_and_names_missing_values(tmp_path):
     assert not list(tmp_path.rglob("*.bak-qb"))
 
 
+def test_upgrade_ignores_its_own_package(tmp_path):
+    """Paket unter /root entpackt: dessen CHANGELOG zitiert „| hc ping … log“ – das ist keine Stelle zum Anpassen."""
+    _legacy_host(tmp_path)
+    pkg = tmp_path / "root" / "quietboard-v9.9.9"
+    shutil.copytree(ROOT / "hosts", pkg / "hosts")
+    (pkg / "install.sh").write_text("#!/bin/sh\n")
+    (pkg / "CHANGELOG.md").write_text("- `hc ping` liest stdin nur mit `-` (`… | hc ping <slug> log`)\n")
+    e = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "QB_ROOT": str(tmp_path)}
+    out = subprocess.run(["bash", str(pkg / "hosts" / "upgrade-host.sh")], capture_output=True, text=True, env=e, timeout=60)
+    assert "hc ping pve-backup log" in out.stdout
+    assert "CHANGELOG" not in out.stdout
+
+
 def test_upgrade_apply_and_rollback(tmp_path):
     _legacy_host(tmp_path)
     env = {"QB_PING_BASE": "http://srv:8000/ping", "QB_INGEST_URL": "http://srv:8088/api/ingest/updates"}
@@ -162,3 +176,25 @@ def test_upgrade_register_replaces_only_the_token(tmp_path):
         assert (tmp_path / "etc" / "hc.conf").read_text() == LEGACY_CONF
     finally:
         srv.shutdown()
+
+
+def test_upgrade_remote_options(tmp_path):
+    """v0.10: qb-remote und Timer kommen dazu; die Freigabe ändert sich nur mit --remote…; Rückweg entfernt beides."""
+    _legacy_host(tmp_path)
+    env = {"QB_PING_BASE": "http://srv:8000/ping", "QB_INGEST_URL": "http://srv:8088/api/ingest/updates"}
+    out = _upgrade(tmp_path, "--apply", **env)
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert (tmp_path / "usr" / "local" / "bin" / "qb-remote").exists()
+    assert (tmp_path / "etc" / "systemd" / "system" / "qb-remote.timer").exists()
+    assert "QB_REMOTE_UPDATE" not in (tmp_path / "etc" / "hc.conf").read_text()  # ohne Option: keine Freigabe
+    assert "Updates aus der App: no" in out.stdout
+    out = _upgrade(tmp_path, "--apply", "--remote=security", "--remote-reboot", **env)
+    assert out.returncode == 0, out.stdout + out.stderr
+    conf = (tmp_path / "etc" / "hc.conf").read_text().splitlines()
+    assert {"QB_REMOTE_UPDATE=security", "QB_REMOTE_REBOOT=yes", "QB_REMOTE_DOCKER=no"} <= set(conf)
+    assert "--register mitgeben" in out.stdout  # gemeinsames Token: Fernupdates gingen damit nicht
+    assert _upgrade(tmp_path, "--remote=alles").returncode == 2
+    assert _upgrade(tmp_path, "--rollback").returncode == 0
+    assert (tmp_path / "etc" / "hc.conf").read_text() == LEGACY_CONF
+    assert not (tmp_path / "usr" / "local" / "bin" / "qb-remote").exists()
+    assert not (tmp_path / "etc" / "systemd" / "system" / "qb-remote.timer").exists()

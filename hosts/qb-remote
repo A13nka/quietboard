@@ -1,0 +1,285 @@
+#!/usr/bin/env bash
+# qb-remote – holt Update-Anforderungen aus QuietBoard ab und führt sie aus (Timer qb-remote.timer, alle 5 min).
+#
+# Die App schickt keine Befehle: Dieses Skript fragt mit dem eigenen Melde-Token des Hosts nach, ob etwas ansteht,
+# und kennt nur drei fest eingebaute Aktionen. Was erlaubt ist, steht allein hier in /etc/hc.conf:
+#
+#   QB_REMOTE_UPDATE=no|security|all   Standard no: fragt gar nicht erst nach
+#   QB_REMOTE_REBOOT=no|yes            Neustart auf Anforderung (Standard no)
+#   QB_REMOTE_DOCKER=no|yes            Docker-Pakete bei "all" mitnehmen – startet alle Container neu (Standard no)
+#
+# Aktionen:
+#   security  genau die Pakete, die updates-report als Security meldet (apt-get install --only-upgrade)
+#   all       apt-get dist-upgrade (Docker-Pakete dabei auf hold, außer QB_REMOTE_DOCKER=yes)
+#   reboot    Ergebnis melden, dann shutdown -r +1
+#
+# Protokoll: /var/log/quietboard-remote.log. Aufruf von Hand (als root):
+#   qb-remote            prüft einmal
+#   qb-remote --status   Freigabe und letzte Läufe
+#   qb-remote --allow security|all|no, --[no-]reboot, --[no-]docker   Freigabe in /etc/hc.conf ändern und der App melden
+#   qb-remote --help     alle Befehle
+# (bewusst ohne bash-4-Eigenheiten, damit die Tests auch mit älterem bash laufen)
+set -uo pipefail
+APT=apt-get
+now() { date '+%Y-%m-%dT%H:%M:%S%z'; }
+
+CONF=${QB_CONF:-/etc/hc.conf}
+LOG=${QB_REMOTE_LOG:-/var/log/quietboard-remote.log}
+STATE=${QB_REMOTE_STATE:-/var/lib/quietboard-remote}
+RUNDIR=${QB_REMOTE_RUN:-/run}   # tmpfs: nach einem Neustart leer
+DOCKER_PKGS=(docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin docker-ce-rootless-extras)
+
+usage() {
+  cat <<'EOF'
+qb-remote – Updates und Neustart aus QuietBoard. Was die App auf diesem Host darf, legst du hier fest (als root):
+
+  qb-remote --allow security   nur Sicherheitsupdates erlauben
+  qb-remote --allow all        alle Updates erlauben
+  qb-remote --allow no         Updates abschalten
+  qb-remote --reboot           Neustart aus der App erlauben (zurück: --no-reboot)
+  qb-remote --docker           Docker-Pakete bei „alle Updates“ mitnehmen, dabei starten alle Container neu
+                               (zurück: --no-docker)
+
+Das lässt sich kombinieren: qb-remote --allow all --reboot --docker
+
+  qb-remote --status           zeigt, was erlaubt ist, und die letzten Läufe
+  qb-remote                    fragt einmal nach, ob etwas ansteht (macht sonst der Timer alle 5 min)
+EOF
+}
+bad_usage() { echo "qb-remote: $1" >&2; echo >&2; usage >&2; exit 2; }
+show_perm() { # <updates> <neustart> <docker>
+  case $1 in
+    all) echo "Updates aus der App:  alle" ;;
+    security) echo "Updates aus der App:  nur Sicherheitsupdates" ;;
+    *) echo "Updates aus der App:  nicht erlaubt (erlauben: qb-remote --allow security oder all)" ;;
+  esac
+  if [ "$2" = yes ]; then echo "Neustart aus der App: erlaubt"; else echo "Neustart aus der App: nicht erlaubt (erlauben: qb-remote --reboot)"; fi
+  if [ "$3" != yes ]; then echo "Docker-Pakete:        bleiben unverändert (mitnehmen: qb-remote --docker)"
+  elif [ "$1" = all ]; then echo "Docker-Pakete:        werden mit aktualisiert, dabei starten alle Container neu"
+  else echo "Docker-Pakete:        erlaubt, wirkt aber erst mit: qb-remote --allow all"; fi
+}
+set_conf() { # <schlüssel> <wert> – nur diese Zeile ändern; Rechte und Besitzer der Datei bleiben
+  local tmp; tmp=$(mktemp)   # mktemp legt mit 600 an: in der Datei stehen Tokens
+  grep -v "^$1=" "$CONF" > "$tmp" || [ $? = 1 ] || { rm -f "$tmp"; echo "qb-remote: $CONF nicht lesbar" >&2; exit 1; }
+  printf "%s='%s'\n" "$1" "$2" >> "$tmp"
+  cat "$tmp" > "$CONF" || { rm -f "$tmp"; echo "qb-remote: $CONF nicht beschreibbar – als root ausführen" >&2; exit 1; }
+  rm -f "$tmp"
+}
+show=0 new_update="" new_reboot="" new_docker=""
+while [ $# -gt 0 ]; do
+  case $1 in
+    --allow)
+      case ${2:-} in
+        no|security|all) new_update=$2; shift ;;
+        reboot|--reboot) bad_usage "Neustart erlaubst du mit: qb-remote --reboot" ;;
+        docker|--docker) bad_usage "Docker-Pakete erlaubst du mit: qb-remote --docker" ;;
+        *) bad_usage "nach --allow fehlt security, all oder no" ;;
+      esac ;;
+    --reboot) new_reboot=yes ;;
+    --no-reboot) new_reboot=no ;;
+    --docker) new_docker=yes ;;
+    --no-docker) new_docker=no ;;
+    --status) show=1 ;;
+    -h|--help) usage; exit 0 ;;
+    *) bad_usage "unbekannte Angabe: $1" ;;
+  esac
+  shift
+done
+[ -r "$CONF" ] || { echo "qb-remote: $CONF fehlt oder ist nicht lesbar – als root ausführen" >&2; exit 1; }
+if [ -n "$new_update$new_reboot$new_docker" ]; then
+  [ -w "$CONF" ] || { echo "qb-remote: $CONF nicht beschreibbar – als root ausführen" >&2; exit 1; }
+  [ -z "$new_update" ] || set_conf QB_REMOTE_UPDATE "$new_update"
+  [ -z "$new_reboot" ] || set_conf QB_REMOTE_REBOOT "$new_reboot"
+  [ -z "$new_docker" ] || set_conf QB_REMOTE_DOCKER "$new_docker"
+fi
+
+# shellcheck disable=SC1090
+. "$CONF"
+UPDATE=${QB_REMOTE_UPDATE:-no} REBOOT=${QB_REMOTE_REBOOT:-no} DOCKER=${QB_REMOTE_DOCKER:-no}
+case $UPDATE in no|security|all) ;; *) echo "qb-remote: QB_REMOTE_UPDATE=$UPDATE ungültig (no|security|all)" >&2; exit 2 ;; esac
+
+if [ -n "$new_update$new_reboot$new_docker" ]; then
+  show_perm "$UPDATE" "$REBOOT" "$DOCKER"
+  updates-report || { echo "qb-remote: Bericht an die App fehlgeschlagen – später 'updates-report' ausführen" >&2; exit 1; }
+  echo "Der App gemeldet."
+  exit 0
+fi
+if [ "$show" = 1 ]; then
+  show_perm "$UPDATE" "$REBOOT" "$DOCKER"
+  [ ! -f "$LOG" ] || { echo; echo "Letzte Läufe ($LOG):"; tail -n 5 "$LOG"; }
+  exit 0
+fi
+[ "$UPDATE" = no ] && [ "$REBOOT" != yes ] && exit 0   # nichts freigegeben: kein Netzverkehr
+
+: "${STATUS_INGEST_URL:?STATUS_INGEST_URL fehlt in $CONF}"
+: "${STATUS_INGEST_TOKEN:?STATUS_INGEST_TOKEN fehlt in $CONF}"
+BASE=${STATUS_REMOTE_URL:-${STATUS_INGEST_URL%/updates}/remote}
+mkdir -p "$STATE"; chmod 700 "$STATE"
+
+# Nach einem Neustart auf Anforderung gleich neu berichten – sonst stünde „Neustart nötig“ bis zum nächsten Morgen
+if [ -f "$STATE/rebooting" ] && [ ! -f "$RUNDIR/qb-remote-rebooting" ]; then
+  rm -f "$STATE/rebooting"
+  if command -v updates-report >/dev/null; then updates-report >/dev/null 2>&1 || true; fi
+fi
+
+# Token per Header-Datei an curl (nicht in der Prozessliste)
+HDR=$(mktemp); RESP=$(mktemp); BODY=$(mktemp); run=""
+chmod 600 "$HDR"
+ppid=""   # Hintergrundschleife für den Fortschritt
+trap 'progress_stop; rm -f "$HDR" "$RESP" "$BODY" ${run:+"$run"}' EXIT
+printf 'Authorization: Bearer %s\n' "$STATUS_INGEST_TOKEN" > "$HDR"
+code=000
+api() { # <methode> <pfad> [json] – Antwort in $RESP, HTTP-Status in $code. Body über stdin (nicht in der Prozessliste)
+  printf '%s' "${3:-}" > "$BODY"
+  code=$(curl -sS -m 30 -H @"$HDR" -H 'Content-Type: application/json' -X "$1" ${3:+--data-binary @"$BODY"} \
+    -o "$RESP" -w '%{http_code}' "$BASE$2") || { code=000; return 1; }
+}
+json_str() { # Text → JSON-String (ohne Steuerzeichen außer \n und \t)
+  local s; s=$(printf '%s' "$1" | tr -d '\000-\010\013-\037')
+  s=${s//\\/\\\\}; s=${s//\"/\\\"}; s=${s//$'\t'/\\t}; s=${s//$'\n'/\\n}
+  printf '"%s"' "$s"
+}
+result() { # <id> <status> <rc> <note> <logdatei>
+  local logtxt="" body tries=0
+  [ -f "$5" ] && logtxt=$(tail -c 8000 "$5")
+  body="{\"status\":\"$2\",\"rc\":$3,\"note\":$(json_str "$4"),\"log\":$(json_str "$logtxt")}"
+  # Läuft QuietBoard auf diesem Host, ist die App nach einem Docker-Update kurz weg: bis zu 5 min weiter versuchen
+  while :; do
+    api POST "/$1/result" "$body" 2>/dev/null
+    case $code in 000|5??) ;; *) break ;; esac
+    tries=$((tries + 1)); [ "$tries" -lt 60 ] || break
+    sleep "${QB_REMOTE_RETRY_S:-5}"
+  done
+  [ "$code" = 200 ] || echo "qb-remote: Ergebnis nicht angenommen (HTTP $code)" >&2
+}
+
+# Fortschritt: apt schreibt ihn maschinenlesbar in eine Datei (APT::Status-Fd), eine Schleife im Hintergrund meldet alle
+# 2 s den letzten Stand. Bewusst eine Datei statt einer Pipe: apt kann daran weder hängen bleiben noch abbrechen, egal
+# was mit der Meldung ist.
+PROGRESS=$STATE/progress
+last_progress() { # letzte Zeile → JSON. dlstatus:<nr>:<prozent>:Retrieving file 3 of 19 | pmstatus:<paket>:<prozent>:…
+  tail -n 2 "$PROGRESS" 2>/dev/null | LC_ALL=C sed -n \
+    -e 's/^dlstatus:[0-9]*:\([0-9]\{1,3\}\)[.,0-9]*:[^0-9]*\([0-9]\{1,6\}\) of \([0-9]\{1,6\}\).*/{"phase":"download","pct":\1,"item":"\2\/\3"}/p' \
+    -e 's/^pmstatus:dpkg-exec:\([0-9]\{1,3\}\)[.,0-9]*:.*/{"phase":"install","pct":\1,"item":""}/p' \
+    -e 's/^pmstatus:\([A-Za-z0-9.+_-]\{1,100\}\):\([0-9]\{1,3\}\)[.,0-9]*:.*/{"phase":"install","pct":\2,"item":"\1"}/p' | tail -n 1
+}
+progress_loop() { # <id>
+  local last="" cur fails=0 rc
+  while [ "$fails" -lt 5 ]; do
+    cur=$(last_progress)
+    if [ -n "$cur" ] && [ "$cur" != "$last" ]; then
+      rc=$(printf '%s' "$cur" | curl -sS -m 5 -H @"$HDR" -H 'Content-Type: application/json' --data-binary @- \
+        -o /dev/null -w '%{http_code}' "$BASE/$1/progress") || rc=000
+      case $rc in
+        200) last=$cur; fails=0 ;;
+        000|5??) ;;                  # App gerade weg, z. B. weil Docker neu startet: weiter versuchen
+        *) fails=$((fails + 1)) ;;   # ältere App kennt den Weg nicht
+      esac
+    fi
+    sleep "${QB_REMOTE_PROGRESS_S:-2}"
+  done
+}
+progress_start() { : > "$PROGRESS"; progress_loop "$1" >/dev/null 2>&1 & ppid=$!; }
+progress_stop() { [ -z "$ppid" ] || { kill "$ppid" 2>/dev/null; wait "$ppid" 2>/dev/null; ppid=""; }; rm -f "$PROGRESS"; }
+
+# Docker-Sperre eines abgebrochenen Laufs aufheben (nur Pakete, die wir selbst gesperrt haben)
+if [ -s "$STATE/held" ]; then
+  xargs apt-mark unhold < "$STATE/held" >/dev/null 2>&1 && rm -f "$STATE/held"
+fi
+
+api GET /next || { echo "qb-remote: Server nicht erreichbar" >&2; exit 1; }
+job=$(cat "$RESP")
+case $code in
+  204) exit 0 ;;
+  200) ;;
+  401|403) echo "qb-remote: Zugriff verweigert (HTTP $code) – eigenes Melde-Token nötig: upgrade-host.sh --apply --register" >&2; exit 1 ;;
+  *) echo "qb-remote: unerwartete Antwort HTTP $code" >&2; exit 1 ;;
+esac
+id=$(sed -n 's/.*"id": *"\([0-9a-f]\{1,32\}\)".*/\1/p' <<<"$job")
+action=$(sed -n 's/.*"action": *"\([a-z]*\)".*/\1/p' <<<"$job")
+[ -n "$id" ] && [ -n "$action" ] || { echo "qb-remote: Antwort nicht verstanden" >&2; exit 1; }
+
+allowed=0
+case $action in
+  security) [ "$UPDATE" = security ] || [ "$UPDATE" = all ] && allowed=1 ;;
+  all) [ "$UPDATE" = all ] && allowed=1 ;;
+  reboot) [ "$REBOOT" = yes ] && allowed=1 ;;
+esac
+if [ "$allowed" != 1 ]; then
+  note="nicht freigegeben (QB_REMOTE_UPDATE=$UPDATE, QB_REMOTE_REBOOT=$REBOOT)"
+  echo "$(now) $id $action abgelehnt: $note" >> "$LOG"
+  result "$id" refused null "$note" /dev/null
+  exit 0
+fi
+
+api POST "/$id/start"
+[ "$code" = 200 ] || { echo "qb-remote: Start nicht bestätigt (HTTP $code) – Anforderung zurückgezogen?" >&2; exit 0; }
+run=$(mktemp)
+echo "== $(now) $action (Anforderung $id)" > "$run"
+
+export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l NEEDRESTART_SUSPEND=1
+APT_OPTS=(-y -q -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
+rc=0
+case $action in
+  security)
+    "$APT" update -q -o DPkg::Lock::Timeout=300 >> "$run" 2>&1 || echo "(apt-get update meldete Fehler)" >> "$run"
+    # gleiche Erkennung wie updates-report: Quelle in Klammern enthält "security"
+    keep=()
+    while IFS= read -r p; do
+      skip=0; [ "$DOCKER" = yes ] || for d in "${DOCKER_PKGS[@]}"; do [ "$p" = "$d" ] && skip=1; done
+      [ "$skip" = 0 ] && keep+=("$p")
+    done < <("$APT" -s -o Debug::NoLocking=1 dist-upgrade 2>/dev/null \
+      | sed -n 's/^Inst \([^ ]*\) \[[^]]*\] ([^ ]* \([^)]*\)).*/\1 \2/p' | awk 'tolower($0) ~ /security/ {print $1}')
+    if [ ${#keep[@]} -eq 0 ]; then
+      echo "Keine Sicherheitsupdates offen." >> "$run"
+    else
+      echo "Pakete: ${keep[*]}" >> "$run"
+      progress_start "$id"
+      "$APT" install --only-upgrade "${APT_OPTS[@]}" -o APT::Status-Fd=3 "${keep[@]}" >> "$run" 2>&1 3>> "$PROGRESS" || rc=$?
+      progress_stop
+    fi
+    ;;
+  all)
+    "$APT" update -q -o DPkg::Lock::Timeout=300 >> "$run" 2>&1 || echo "(apt-get update meldete Fehler)" >> "$run"
+    : > "$STATE/held.new"
+    if [ "$DOCKER" != yes ]; then
+      already=$(apt-mark showhold 2>/dev/null)
+      for d in "${DOCKER_PKGS[@]}"; do
+        dpkg-query -W -f='${Status}' "$d" 2>/dev/null | grep -q 'install ok installed' || continue
+        grep -qx "$d" <<<"$already" && continue
+        echo "$d" >> "$STATE/held.new"
+      done
+      if [ -s "$STATE/held.new" ]; then
+        mv "$STATE/held.new" "$STATE/held"
+        xargs apt-mark hold < "$STATE/held" >> "$run" 2>&1
+        echo "Docker-Pakete bleiben unverändert (QB_REMOTE_DOCKER=no)." >> "$run"
+      fi
+    fi
+    rm -f "$STATE/held.new"
+    progress_start "$id"
+    "$APT" dist-upgrade "${APT_OPTS[@]}" -o APT::Status-Fd=3 >> "$run" 2>&1 3>> "$PROGRESS" || rc=$?
+    progress_stop
+    if [ -s "$STATE/held" ]; then
+      xargs apt-mark unhold < "$STATE/held" >> "$run" 2>&1 && rm -f "$STATE/held"
+    fi
+    ;;
+  reboot)
+    echo "Neustart in 1 Minute." >> "$run"
+    ;;
+esac
+
+if [ -f /var/run/reboot-required ] && [ "$action" != reboot ]; then
+  echo "Hinweis: Neustart nötig (/var/run/reboot-required)." >> "$run"
+fi
+echo "== Ende, Exit $rc" >> "$run"
+cat "$run" >> "$LOG"
+if [ "$rc" = 0 ]; then
+  result "$id" "done" 0 "" "$run"
+else
+  result "$id" failed "$rc" "apt-get Exit $rc" "$run"
+fi
+if [ "$action" = reboot ]; then
+  touch "$STATE/rebooting" "$RUNDIR/qb-remote-rebooting" 2>/dev/null || true
+  shutdown -r +1 "QuietBoard: Neustart auf Anforderung" >> "$LOG" 2>&1
+fi
+exit "$rc"

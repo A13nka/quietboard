@@ -32,8 +32,9 @@ import yaml
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.background import BackgroundTask
 
-from . import alerts, auth, bootstrap, config, engines, i18n, push, security
+from . import alerts, auth, bootstrap, config, engines, i18n, mfa, push, remote, security
 from . import jobs as jobs_mod
 from .i18n import tr
 from .sources import TAG_RE, _fingerprint, _ver, fetch_pbs, pbs_verify  # noqa: F401 (TAG_RE, _fingerprint: Altnamen)
@@ -146,6 +147,9 @@ def apply_smtp_settings() -> None:
 
 
 apply_smtp_settings()
+
+MFA = mfa.Mfa(STORE, E("SITE_NAME", "Homelab"))  # zweiter Faktor (Passkey, Authenticator-App)
+REMOTE = remote.Remote(STORE)  # Update-Anforderungen an Hosts (v0.10)
 i18n.set_language_source(lambda: STORE.get_setting("language") or (E("LANGUAGE", "") or "de")[:2])
 
 
@@ -1015,6 +1019,10 @@ async def poller() -> None:
             await refresh()
         except Exception:
             log.exception("refresh fehlgeschlagen")
+        try:
+            await remote_expire()
+        except Exception:
+            log.exception("Fernupdates: Ablauf prüfen fehlgeschlagen")
         await asyncio.sleep(POLL)
 
 
@@ -1401,6 +1409,7 @@ async def api_state(request: Request, fresh: int = 0):
         "pbs": state["pbs"],
         "updates": sorted(updates.values(), key=lambda u: (u["kind"], u["host"])),
         "host_updates": host_updates(),
+        "remote": remote_overview(),
         "events": events[:40],
         "errors": state["errors"],
         "links": engine_links(request),
@@ -1412,6 +1421,9 @@ HOST_FILES = (
     "updates-report",
     "updates-report.service",
     "updates-report.timer",
+    "qb-remote",
+    "qb-remote.service",
+    "qb-remote.timer",
     "unattended-security.sh",
     "install-host.sh",
     "synology-setup.sh",
@@ -1643,6 +1655,10 @@ async def ingest_updates(request: Request):
     _save("updates.json", updates)
     if "reboot" in b:
         f.update({"reboot": bool(b["reboot"]), "checked": ts})
+    if "remote" in b and who["kind"] == "host":
+        # Freigabe für Updates aus der App (QB_REMOTE_* in /etc/hc.conf). Nur der Host selbst kann sie melden; die App
+        # zeigt danach die passenden Knöpfe. Ausführen prüft der Host trotzdem noch einmal selbst.
+        f["remote"] = remote.parse_perm(b["remote"])
     _save("flags.json", flags)
     if not DEMO and host not in {h["name"] for h in state["hosts"]}:
         # Neuer Host (erster Bericht direkt nach der Installation): gleich nachsehen, ob sein Agent schon da ist
@@ -3005,6 +3021,276 @@ async def check_action(uuid: str, action: str, request: Request):
         raise _hc_error(exc) from None
     await refresh(fresh=True)
     return {"ok": True, "check": next((c for c in state["checks"] if c["uuid"] == uuid), None)}
+
+
+# ---------------------------------------------------------------- Zweiter Faktor (Passkey, Authenticator-App)
+def _owner(request: Request) -> str:
+    """Wem gehören die Faktoren: lokales Konto, Access-Identität oder (nur Tests/Demo) ohne Anmeldung."""
+    user = getattr(request.state, "user", None) or {}
+    via = user.get("via")
+    if via == "token":
+        raise HTTPException(403, "Mit einem API-Token nicht möglich – in der Oberfläche anmelden")
+    if via == "access":
+        return f"a:{str(user.get('email', '')).lower()}"
+    if via == "none":
+        return "none"
+    return f"u:{user.get('id')}"
+
+
+def _origin(request: Request) -> str:
+    """Herkunft, wie der Browser sie sieht – für Passkeys muss sie genau stimmen.
+
+    Schreibende Anfragen des Browsers tragen sie im Origin-Header; der Zugriffsschutz hat sie da schon als „gleiche
+    Seite“ geprüft. Das ist zuverlässiger als Host und Protokoll, die ein Proxy umschreiben kann. Einen gefälschten
+    Origin (z. B. per curl) nützt nichts: Ein Passkey unterschreibt nur für seine echte Adresse."""
+    o = request.headers.get("origin", "").rstrip("/")
+    if o and o != "null" and request.method in UNSAFE:
+        return o
+    host = request.scope.get("qb_forwarded_host") or request.headers.get("host", "")
+    return f"{request.url.scheme}://{host}"
+
+
+def _mfa_call(fn, *args, **kw):
+    try:
+        return fn(*args, **kw)
+    except mfa.MfaError as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
+def _later(*args, **kw) -> BackgroundTask:
+    """Meldung erst nach der Antwort zustellen: Ein langsamer Mailserver oder Push-Dienst hält die Oberfläche
+    (und den Host, der ein Ergebnis meldet) nicht auf."""
+    return BackgroundTask(send_signal, *args, **kw)
+
+
+def _factor_changed(request: Request, text: str) -> BackgroundTask:
+    user = request.state.user or {}
+    who = user.get("email") or "?"
+    add_event("sicherheit", text, tr("Konto: {who}", who=who), "normal")
+    return _later(f"🔐 {text}\n{tr('Konto: {who}', who=who)}", url="/#sy")
+
+
+@app.get("/api/mfa")
+async def mfa_state(request: Request):
+    owner = _owner(request)
+    origin = _origin(request)
+    return {"factors": MFA.factors(owner), "passkeys_possible": mfa.passkeys_possible(origin), "rp_id": mfa.rp_from(origin)}
+
+
+@app.post("/api/mfa/enroll-code")
+async def mfa_enroll_code(request: Request):
+    """Einrichtungscode für den ersten Faktor ins Server-Log schreiben."""
+    owner = _owner(request)
+    if not MFA.enroll_code(owner, (request.state.user or {}).get("email") or owner):
+        raise HTTPException(400, "Es gibt schon einen Faktor – mit ihm bestätigen")
+    return {"ok": True}
+
+
+@app.post("/api/mfa/challenge")
+async def mfa_challenge(request: Request):
+    return _mfa_call(MFA.challenge, _owner(request), _origin(request))
+
+
+@app.post("/api/mfa/confirm")
+async def mfa_confirm(request: Request):
+    """Body: {passkey: <Antwort von navigator.credentials.get>} | {totp: "123456"} | {code: "ABCD-EFGH"} → {grant}."""
+    b = await _body(request)
+    pk = b.get("passkey") if isinstance(b.get("passkey"), dict) else None
+    return _mfa_call(
+        MFA.confirm, _owner(request), passkey=pk, totp_code=str(b.get("totp") or "") or None, code=str(b.get("code") or "") or None
+    )
+
+
+@app.post("/api/mfa/passkey/options")
+async def mfa_passkey_options(request: Request):
+    user = request.state.user or {}
+    return _mfa_call(MFA.register_options, _owner(request), _origin(request), user.get("email") or "admin", user.get("name") or "")
+
+
+@app.post("/api/mfa/passkey")
+async def mfa_passkey_add(request: Request):
+    b = await _body(request)
+    if not isinstance(b.get("credential"), dict):
+        raise HTTPException(400, "credential fehlt")
+    f = _mfa_call(MFA.register_finish, _owner(request), b["credential"], str(b.get("name") or ""), str(b.get("grant") or ""))
+    return JSONResponse(f, background=_factor_changed(request, tr("Passkey „{name}“ hinzugefügt", name=f["name"])))
+
+
+@app.post("/api/mfa/totp/begin")
+async def mfa_totp_begin(request: Request):
+    """Body: {grant} – vorab bestätigen (so macht es die Oberfläche), sonst grant erst bei POST /api/mfa/totp."""
+    user = request.state.user or {}
+    b = await _body(request) if _has_body(request) else {}
+    return _mfa_call(MFA.totp_begin, _owner(request), user.get("email") or "admin", str(b.get("grant") or ""))
+
+
+@app.post("/api/mfa/totp")
+async def mfa_totp_add(request: Request):
+    b = await _body(request)
+    f = _mfa_call(MFA.totp_finish, _owner(request), str(b.get("code") or ""), str(b.get("name") or ""), str(b.get("grant") or ""))
+    return JSONResponse(f, background=_factor_changed(request, tr("Authenticator-App „{name}“ hinzugefügt", name=f["name"])))
+
+
+@app.post("/api/mfa/{fid}/delete")
+async def mfa_delete(fid: int, request: Request):
+    owner = _owner(request)
+    b = await _body(request)
+    _mfa_call(MFA.use_grant, str(b.get("grant") or ""), owner)
+    f = MFA.remove(owner, fid)
+    if not f:
+        raise HTTPException(404, "Faktor nicht gefunden")
+    return JSONResponse({"ok": True}, background=_factor_changed(request, tr("Zweiter Faktor „{name}“ entfernt", name=f["name"])))
+
+
+# ---------------------------------------------------------------- Updates aus der App (v0.10)
+ACTION_LABEL = {"security": "Sicherheitsupdates", "all": "alle Updates", "reboot": "Neustart"}
+
+
+def _remote_call(fn, *args, **kw):
+    try:
+        return fn(*args, **kw)
+    except remote.RemoteError as exc:
+        raise UserError(exc.status, exc.msg, **exc.args_) from None
+
+
+def remote_overview() -> dict:
+    """Je Host: Freigabe (aus dem letzten Bericht) und letzte Anforderung – für die Oberfläche."""
+    latest = REMOTE.latest()
+    out = {}
+    for name in set(flags) | set(latest):
+        perm = (flags.get(name) or {}).get("remote")
+        if perm or name in latest:
+            out[name] = {
+                "perm": remote.parse_perm(perm) if perm else None,
+                "last": latest.get(name),
+                "polled": REMOTE.polled.get(name),
+            }
+    return out
+
+
+async def remote_expire() -> None:
+    for j in REMOTE.expire():
+        what = tr(ACTION_LABEL[j["action"]])
+        if j["status"] == "expired":
+            add_event(
+                "fernupdate",
+                tr("{what} für {host} nicht abgeholt", what=what, host=j["host"]),
+                tr("Anforderung nach 1 h verfallen"),
+                "info",
+            )
+        else:
+            text = tr("{what} auf {host}: keine Rückmeldung", what=what, host=j["host"])
+            add_event("fernupdate", text, j["note"], "normal")
+            await send_signal(f"🔴 {text}", dedup_key=f"remote:{j['id']}", url="/#up")
+
+
+@app.get("/api/remote")
+async def remote_list(request: Request, host: str = "", limit: int = 50):
+    admin = (request.state.user or {}).get("role") == "admin"
+    return {"jobs": REMOTE.list(host or None, limit, with_log=admin), "hosts": remote_overview()}
+
+
+@app.get("/api/remote/{jid}")
+async def remote_get(jid: str, request: Request):
+    require_admin(request)
+    j = REMOTE.get(jid)
+    if not j:
+        raise HTTPException(404, "Anforderung nicht gefunden")
+    return j
+
+
+@app.post("/api/hosts/{name}/remote")
+async def remote_request(name: str, request: Request):
+    """Body: {action: security|all|reboot, grant}. Nur Admins, nur mit Bestätigung durch einen zweiten Faktor."""
+    user = require_admin(request)
+    owner = _owner(request)
+    b = await _body(request)
+    action = str(b.get("action") or "")
+    if action not in remote.ACTIONS:
+        raise HTTPException(400, "action muss security, all oder reboot sein")
+    if not HOST_RE.fullmatch(name):
+        raise HTTPException(400, "Ungültiger Hostname")
+    perm = (flags.get(name) or {}).get("remote")
+    if not remote.allowed(perm, action):
+        raise UserError(400, "{host} erlaubt das nicht (QB_REMOTE_UPDATE / QB_REMOTE_REBOOT in /etc/hc.conf)", host=name)
+    if REMOTE.open_for(name):
+        raise UserError(409, "Für {host} ist schon eine Anforderung offen", host=name)
+    _mfa_call(MFA.use_grant, str(b.get("grant") or ""), owner)
+    j = _remote_call(REMOTE.create, name, action, user.get("email") or owner)
+    text = tr("{what} für {host} angefordert", what=tr(ACTION_LABEL[action]), host=name)
+    add_event("fernupdate", text, tr("von {who} – der Host holt die Anforderung innerhalb von 5 min ab", who=j["requested_by"]), "info")
+    log.info("Fernupdate angefordert: %s %s von %s (%s)", name, action, j["requested_by"], j["id"])
+    return JSONResponse(j, background=_later(f"🛠 {text}\n{tr('von {who}', who=j['requested_by'])}", url="/#up"))
+
+
+@app.post("/api/remote/{jid}/cancel")
+async def remote_cancel(jid: str, request: Request):
+    user = require_admin(request)
+    j = _remote_call(REMOTE.cancel, jid)
+    add_event(
+        "fernupdate", tr("Anforderung für {host} zurückgezogen", host=j["host"]), tr("von {who}", who=user.get("email") or "?"), "info"
+    )
+    return j
+
+
+def _host_only(request: Request) -> str:
+    """Abruf der Anforderungen nur mit dem eigenen Host-Token – nicht mit dem gemeinsamen Token."""
+    who = require_token(request)
+    if who["kind"] != "host":
+        raise HTTPException(403, "Nur mit dem eigenen Melde-Token des Hosts (upgrade-host.sh --register)")
+    return who["host"]
+
+
+@app.get("/api/ingest/remote/next")
+async def remote_next(request: Request):
+    host = _host_only(request)
+    j = REMOTE.next_for(host)
+    if not j:
+        return Response(status_code=204)
+    return j
+
+
+@app.post("/api/ingest/remote/{jid}/start")
+async def remote_start(jid: str, request: Request):
+    host = _host_only(request)
+    j = _remote_call(REMOTE.start, jid, host)
+    log.info("Fernupdate gestartet: %s %s (%s)", host, j["action"], jid)
+    return {"ok": True, "action": j["action"]}
+
+
+@app.post("/api/ingest/remote/{jid}/progress")
+async def remote_progress(jid: str, request: Request):
+    """Body: {phase: download|install, pct: 0–100, item} – Zwischenstand, nur für die Anzeige."""
+    host = _host_only(request)
+    b = await _body(request)
+    _remote_call(REMOTE.progress, jid, host, b.get("phase"), b.get("pct"), b.get("item"))
+    return {"ok": True}
+
+
+@app.post("/api/ingest/remote/{jid}/result")
+async def remote_result(jid: str, request: Request):
+    """Body: {status: done|failed|refused, rc, log, note}"""
+    host = _host_only(request)
+    b = await _body(request)
+    rc = b.get("rc")
+    rc = rc if isinstance(rc, int) and not isinstance(rc, bool) else None
+    j = _remote_call(REMOTE.finish, jid, host, str(b.get("status") or ""), rc, str(b.get("log") or ""), str(b.get("note") or ""))
+    what = tr(ACTION_LABEL[j["action"]])
+    if j["status"] == "done":
+        text = tr("{what} auf {host} eingespielt", what=what, host=host) if j["action"] != "reboot" else tr("{host} startet neu", host=host)
+        add_event("fernupdate", text, j["note"] or tr("Anforderung von {who}", who=j["requested_by"]), "info")
+        note = _later(f"✅ {text}", dedup_key=f"remote:{jid}", url="/#up")
+    else:
+        text = (
+            tr("{what} auf {host} abgelehnt", what=what, host=host)
+            if j["status"] == "refused"
+            else tr("{what} auf {host} fehlgeschlagen", what=what, host=host)
+        )
+        detail = j["note"] or (f"Exit {rc}" if rc is not None else "")
+        add_event("fernupdate", text, detail, "normal")
+        note = _later(f"🔴 {text}\n{detail}".strip(), dedup_key=f"remote:{jid}", url="/#up")
+    log.info("Fernupdate %s: %s %s (%s, rc=%s)", j["status"], host, j["action"], jid, rc)
+    return JSONResponse({"ok": True}, background=note)
 
 
 @app.get("/login")

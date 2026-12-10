@@ -11,6 +11,9 @@
 #   QB_HOST=name                 Name in QuietBoard (Standard: hostname -s)
 #   QB_AGENT_MODE=auto|docker|binary   Standard auto: Docker, wenn vorhanden, sonst Binary + systemd
 #   QB_SECURITY_UPDATES=1|0      automatische Debian-Sicherheitsupdates (Standard 1; ohne Reboot, Docker ausgenommen)
+#   QB_REMOTE_UPDATE=no|security|all   Updates aus der App erlauben (Standard: unverändert, neu: no)
+#   QB_REMOTE_REBOOT=no|yes      Neustart auf Anforderung aus der App (Standard: unverändert, neu: no)
+#   QB_REMOTE_DOCKER=no|yes      Docker-Pakete bei „alle Updates“ mitnehmen (Standard: unverändert, neu: no)
 set -euo pipefail
 # Werte als Datei statt über die Kommandozeile (sudo env … wäre in der Prozessliste sichtbar)
 if [ "${1:-}" = --env ] && [ -r "${2:-}" ]; then
@@ -74,8 +77,8 @@ if [ "$QB_AGENT_MODE" = auto ]; then
 fi
 echo "QuietBoard: binde $QB_HOST an (Agent: $QB_AGENT_MODE, Sicherheitsupdates: $QB_SECURITY_UPDATES)"
 
-echo "== hc und updates-report"
-install -m 0755 "$here/hc" "$here/updates-report" /usr/local/bin/
+echo "== hc, updates-report und qb-remote"
+install -m 0755 "$here/hc" "$here/updates-report" "$here/qb-remote" /usr/local/bin/
 # Nur die eigenen Schlüssel setzen; andere Zeilen (z. B. MAILCOW_DIR) bleiben erhalten
 sq() { local q="'\\''"; printf "'%s'" "${1//\'/$q}"; }
 set_conf() { # <datei> <schlüssel> <wert>
@@ -91,13 +94,31 @@ set_conf /etc/hc.conf HC_PING_KEY "$QB_PING_KEY"
 set_conf /etc/hc.conf STATUS_INGEST_URL "$QB_INGEST_URL"
 set_conf /etc/hc.conf STATUS_INGEST_TOKEN "$QB_INGEST_TOKEN"
 set_conf /etc/hc.conf STATUS_HOST "$QB_HOST"
-install -m 0644 "$here/updates-report.service" "$here/updates-report.timer" /etc/systemd/system/
+case ${QB_REMOTE_UPDATE:-} in
+  '') ;;
+  no|security|all) set_conf /etc/hc.conf QB_REMOTE_UPDATE "$QB_REMOTE_UPDATE" ;;
+  *) echo "QB_REMOTE_UPDATE: no, security oder all" >&2; exit 1 ;;
+esac
+case ${QB_REMOTE_REBOOT:-} in
+  '') ;;
+  no|yes) set_conf /etc/hc.conf QB_REMOTE_REBOOT "$QB_REMOTE_REBOOT" ;;
+  *) echo "QB_REMOTE_REBOOT: no oder yes" >&2; exit 1 ;;
+esac
+case ${QB_REMOTE_DOCKER:-} in
+  '') ;;
+  no|yes) set_conf /etc/hc.conf QB_REMOTE_DOCKER "$QB_REMOTE_DOCKER" ;;
+  *) echo "QB_REMOTE_DOCKER: no oder yes" >&2; exit 1 ;;
+esac
+install -m 0644 "$here/updates-report.service" "$here/updates-report.timer" "$here/qb-remote.service" "$here/qb-remote.timer" \
+  /etc/systemd/system/
 cat > /etc/apt/apt.conf.d/99updates-report <<'EOF'
 // QuietBoard: nach jedem apt-Lauf den Update-Stand melden (asynchron, blockiert apt nicht)
 DPkg::Post-Invoke { "systemctl start --no-block updates-report.service 2>/dev/null || true"; };
 EOF
 systemctl daemon-reload
 systemctl enable --now updates-report.timer >/dev/null
+# fragt nur nach, wenn QB_REMOTE_UPDATE/QB_REMOTE_REBOOT freigegeben sind – sonst endet jeder Lauf sofort
+systemctl enable --now qb-remote.timer >/dev/null
 
 if [ "$QB_SECURITY_UPDATES" = 1 ]; then
   echo "== automatische Sicherheitsupdates"

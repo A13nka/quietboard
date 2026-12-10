@@ -212,6 +212,34 @@ curl -fsS -o /dev/null "http://127.0.0.1:$HC_PORT/ping/$pk/e2e-fail"
 wait_until "Entwarnungs-Mail" 30 mails "e2e/fail wieder OK" ""
 expect "Export ohne Lebenszeichen" sh -c "! curl -fsS -b '$JAR' '$S/api/config/export' | grep -q 'quietboard/app'"
 
+echo "== Updates aus der App: zweiter Faktor (Authenticator-App), Anforderung, Abruf mit Host-Token"
+totp() { python3 -c "import base64,hmac,struct,sys,time;s=sys.argv[1];k=base64.b32decode(s+'='*(-len(s)%8));d=hmac.new(k,struct.pack('>Q',int(time.time()//30)+int(sys.argv[2])),'sha1').digest();o=d[-1]&15;print('%06d'%((struct.unpack('>I',d[o:o+4])[0]&0x7fffffff)%10**6))" "$1" "$2"; }
+jget() { python3 -c "import json,sys; print(json.load(sys.stdin)$1)"; }
+htok=$(curl -fsS -H "Authorization: Bearer $INGEST_TOKEN" -H 'Content-Type: application/json' -d '{"host":"e2e-host"}' "$S/api/install/register" | jget '["token"]')
+HT=(-H "Authorization: Bearer $htok" -H 'Content-Type: application/json')
+expect "Host meldet Freigabe (security)" curl -fsS -o /dev/null "${HT[@]}" \
+  --data-binary '{"host":"e2e-host","kind":"apt","remote":{"update":"security","reboot":false},"items":[{"pkg":"openssl","from":"1","to":"2","security":true}]}' "$S/api/ingest/updates"
+expect "Freigabe in der Ansicht" state_ok 'd["remote"]["e2e-host"]["perm"]["update"] == "security"'
+expect "Ohne zweiten Faktor abgelehnt (400)" test "$(curl -s -o /dev/null -w '%{http_code}' "${H[@]}" -d '{"action":"security"}' "$S/api/hosts/e2e-host/remote")" = 400
+expect "Einrichtungscode anfordern" curl -fsS -o /dev/null "${H[@]}" -X POST "$S/api/mfa/enroll-code"
+ecode=$("${C[@]}" logs status 2>&1 | grep 'Einrichtungscode für den zweiten Faktor' | tail -1 | sed 's/.*): \([A-Z0-9-]*\) .*/\1/')
+g=$(curl -fsS "${H[@]}" -d '{"code":"'"$ecode"'"}' "$S/api/mfa/confirm" | jget '["grant"]') || fail "Einrichtungscode bestätigen"
+sec=$(curl -fsS "${H[@]}" -d '{"grant":"'"$g"'"}' "$S/api/mfa/totp/begin" | jget '["secret"]')
+expect "Authenticator-App eingerichtet" curl -fsS -o /dev/null "${H[@]}" -d '{"code":"'"$(totp "$sec" 0)"'","name":"e2e"}' "$S/api/mfa/totp"
+g=$(curl -fsS "${H[@]}" -d '{"totp":"'"$(totp "$sec" 1)"'"}' "$S/api/mfa/confirm" | jget '["grant"]') || fail "TOTP bestätigen"
+expect "Alle Updates: vom Host nicht erlaubt (400)" test "$(curl -s -o /dev/null -w '%{http_code}' "${H[@]}" -d '{"action":"all","grant":"'"$g"'"}' "$S/api/hosts/e2e-host/remote")" = 400
+expect "Gleicher Code nicht noch einmal" test "$(curl -s -o /dev/null -w '%{http_code}' "${H[@]}" -d '{"totp":"'"$(totp "$sec" 1)"'"}' "$S/api/mfa/confirm")" = 400
+sleep 31   # nächster Zeitschritt, damit ein neuer Code gilt
+g=$(curl -fsS "${H[@]}" -d '{"totp":"'"$(totp "$sec" 1)"'"}' "$S/api/mfa/confirm" | jget '["grant"]') || fail "TOTP bestätigen (2)"
+jid=$(curl -fsS "${H[@]}" -d '{"action":"security","grant":"'"$g"'"}' "$S/api/hosts/e2e-host/remote" | jget '["id"]') || fail "Anforderung"
+expect "Gemeinsames Token bekommt keine Anforderung (403)" test "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $INGEST_TOKEN" "$S/api/ingest/remote/next")" = 403
+expect "Host holt die Anforderung ab" sh -c "curl -fsS -H 'Authorization: Bearer $htok' '$S/api/ingest/remote/next' | grep -q '$jid'"
+expect "Host startet" curl -fsS -o /dev/null "${HT[@]}" -X POST "$S/api/ingest/remote/$jid/start"
+expect "Host meldet Ergebnis" curl -fsS -o /dev/null "${HT[@]}" -d '{"status":"done","rc":0,"log":"Pakete: openssl"}' "$S/api/ingest/remote/$jid/result"
+expect "Ergebnis in der Ansicht" state_ok 'd["remote"]["e2e-host"]["last"]["status"] == "done"'
+expect "Protokoll mit Log für Admins" sh -c "curl -fsS -b '$JAR' '$S/api/remote' | grep -q 'Pakete: openssl'"
+expect "Notfall-Befehl entfernt den Faktor" sh -c "${C[*]} exec -T status python -m app.mfa reset admin@example.org | grep -q '1 Faktor'"
+
 # Betrachter: sieht alles, darf nichts verwalten
 expect "Betrachter anlegen" curl -fsS -o /dev/null "${H[@]}" -d '{"email":"viewer@example.org","password":"'"$PW"'","role":"viewer"}' "$S/api/users"
 VJAR=$(mktemp)

@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
 # updates-report – meldet ausstehende apt-Updates (und optional ein neues Mailcow-Release) an die Status-App.
 # Installation: install -m 0755 updates-report /usr/local/bin/ ; Timer: updates-report.{service,timer}
-# Konfiguration: /etc/hc.conf (STATUS_INGEST_URL, STATUS_INGEST_TOKEN, STATUS_HOST, optional MAILCOW_DIR)
+# Konfiguration: /etc/hc.conf (STATUS_INGEST_URL, STATUS_INGEST_TOKEN, STATUS_HOST, optional MAILCOW_DIR, QB_REMOTE_*)
 set -uo pipefail
 # shellcheck disable=SC1091
 . /etc/hc.conf
 : "${STATUS_INGEST_URL:?STATUS_INGEST_URL fehlt in /etc/hc.conf}"
 : "${STATUS_INGEST_TOKEN:?STATUS_INGEST_TOKEN fehlt in /etc/hc.conf}"
 HOST=${STATUS_HOST:-$(hostname -s)}
+# Freigabe für Updates aus der App (qb-remote); die App zeigt danach die passenden Knöpfe
+case ${QB_REMOTE_UPDATE:-no} in security|all) r_upd=$QB_REMOTE_UPDATE ;; *) r_upd=no ;; esac
+r_boot=false; [ "${QB_REMOTE_REBOOT:-no}" = yes ] && r_boot=true
+r_dock=false; [ "${QB_REMOTE_DOCKER:-no}" = yes ] && r_dock=true
+REMOTE="{\"update\":\"$r_upd\",\"reboot\":$r_boot,\"docker\":$r_dock}"
 
 post() { # <json>
   curl -fsS -m 20 --retry 6 --retry-delay 10 --retry-max-time 120 --retry-connrefused -o /dev/null \
@@ -50,7 +55,7 @@ else
   [ -f /var/run/reboot-required ] && reboot=true
   newest=$(find /boot -maxdepth 1 -name 'vmlinuz-*' 2>/dev/null | sed 's|^/boot/vmlinuz-||' | sort -V | tail -1)
   [ -n "$newest" ] && [ "$newest" != "$(uname -r)" ] && reboot=true
-  post "{\"host\":\"$HOST\",\"kind\":\"apt\",\"reboot\":$reboot,\"items\":[${items}]}" || { echo "Meldung apt fehlgeschlagen" >&2; rc=1; }
+  post "{\"host\":\"$HOST\",\"kind\":\"apt\",\"reboot\":$reboot,\"remote\":$REMOTE,\"items\":[${items}]}" || { echo "Meldung apt fehlgeschlagen" >&2; rc=1; }
 fi
 
 # ---- Mailcow-Release (nur wenn MAILCOW_DIR gesetzt)

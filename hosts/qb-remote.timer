@@ -1,0 +1,10 @@
+[Unit]
+Description=QuietBoard: alle 5 Minuten nach Update-Anforderungen fragen
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+RandomizedDelaySec=30s
+
+[Install]
+WantedBy=timers.target

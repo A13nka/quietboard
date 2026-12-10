@@ -77,6 +77,26 @@ EN = {
     "{q} nicht erreichbar": "{q} unreachable",
     "{q} wieder erreichbar": "{q} reachable again",
     "überfällig": "overdue",
+    # Zweiter Faktor und Updates aus der App (v0.10)
+    "Konto: {who}": "Account: {who}",
+    "Passkey „{name}“ hinzugefügt": "Passkey “{name}” added",
+    "Authenticator-App „{name}“ hinzugefügt": "Authenticator app “{name}” added",
+    "Zweiter Faktor „{name}“ entfernt": "Second factor “{name}” removed",
+    "Sicherheitsupdates": "Security updates",
+    "alle Updates": "All updates",
+    "Neustart": "Reboot",
+    "{what} für {host} nicht abgeholt": "{what} for {host} not picked up",
+    "Anforderung nach 1 h verfallen": "Request expired after 1 h",
+    "{what} auf {host}: keine Rückmeldung": "{what} on {host}: no response",
+    "{what} für {host} angefordert": "{what} requested for {host}",
+    "von {who} – der Host holt die Anforderung innerhalb von 5 min ab": "by {who} – the host picks up the request within 5 min",
+    "von {who}": "by {who}",
+    "Anforderung für {host} zurückgezogen": "Request for {host} withdrawn",
+    "{what} auf {host} eingespielt": "{what} installed on {host}",
+    "{host} startet neu": "{host} is rebooting",
+    "Anforderung von {who}": "Requested by {who}",
+    "{what} auf {host} abgelehnt": "{what} refused on {host}",
+    "{what} auf {host} fehlgeschlagen": "{what} failed on {host}",
 }
 
 _lang: Callable[[], str] = lambda: os.getenv("LANGUAGE", "de")[:2]  # noqa: E731 – main.py ersetzt das durch die Einstellung

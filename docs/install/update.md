@@ -59,9 +59,11 @@ Den Befehl aus **System → Host hinzufügen** erneut ausführen – er ersetzt 
 
 ### Hosts von Hand (ohne Installer)
 
-Für Hosts, die von Hand oder mit älteren Skripten eingerichtet wurden, oder wenn nur `hc` und `updates-report`
-erneuert werden sollen: Das Release-Paket enthält `hosts/upgrade-host.sh`. Es tauscht **nur** diese zwei Dateien.
-Agent, Timer, apt-Hook und Sicherheitsupdates bleiben unberührt, kein Dienst wird neu gestartet.
+Für Hosts, die von Hand oder mit älteren Skripten eingerichtet wurden, oder wenn nur die Host-Skripte erneuert
+werden sollen: Das Release-Paket enthält `hosts/upgrade-host.sh`. Es tauscht **nur** `hc`, `updates-report` und
+`qb-remote` und legt den Timer `qb-remote.timer` an, der ohne Freigabe nichts tut
+([Updates aus der App](../hosts/remote-updates.md)). Agent, apt-Hook und Sicherheitsupdates bleiben unberührt, kein
+Dienst wird neu gestartet.
 
 ```bash
 V=v0.7.0                                   # gewünschte Version

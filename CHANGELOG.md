@@ -6,6 +6,35 @@ mit Quellcode, Installationspaket, `compose.yaml`, `env.example`, `install.sh`, 
 
 ## Unveröffentlicht
 
+### Neu
+- **Updates aus der App** (Doku: Hosts → Updates aus der App): Unter Updates je Host „Sicherheitsupdates einspielen“,
+  „Alle Updates einspielen“ und „Neu starten“. Die App schickt keine Befehle: Der Host fragt alle 5 min mit seinem
+  eigenen Melde-Token nach (`qb-remote`, Timer `qb-remote.timer`) und führt nur fest eingebaute Aktionen aus, die
+  in `/etc/hc.conf` freigegeben sind (`QB_REMOTE_UPDATE=no|security|all`, `QB_REMOTE_REBOOT`, `QB_REMOTE_DOCKER`;
+  Standard: nichts). Docker-Pakete bleiben bei „alle Updates“ unverändert, Mailcow wird nie angefasst. Jede
+  Anforderung landet mit Ergebnis und Protokoll unter Updates und als Meldung; nicht abgeholte verfallen nach 1 h.
+- **Fortschritt der Updates:** Oben unter Updates und in der Übersicht steht, wann der Host die Anforderung etwa abholt,
+  wie weit er ist (Herunterladen 26/48, Installieren 57 % mit Paketname), ob ein Neustart läuft, und das Ergebnis.
+- **Rechte auf dem Host festlegen:** `qb-remote --allow security|all|no`, `--reboot`, `--docker` (zurück: `--no-reboot`,
+  `--no-docker`), auch kombiniert. Kein Paket und kein Bearbeiten von `/etc/hc.conf` nötig. Die App zeigt unter Hosts und
+  Updates je Host, was erlaubt ist, mit den Befehlen zum Kopieren.
+- **Zweiter Faktor** zum Bestätigen heikler Aktionen (System → Sicherheit): Passkey (WebAuthn, mit
+  Benutzer-Verifikation) und Authenticator-App (TOTP). Gilt auch bei Anmeldung über Cloudflare Access. Der erste
+  Faktor braucht einen Einrichtungscode aus dem Server-Log (wird vor dem QR-Code abgefragt); weitere nur mit einem
+  vorhandenen. Notfall:
+  `python -m app.mfa reset <email>` im Container.
+- `upgrade-host.sh`: tauscht auch `qb-remote` und legt den Timer an; neue Optionen `--remote=security|all|no`,
+  `--remote-reboot`, `--remote-docker`. `install-host.sh` versteht `QB_REMOTE_UPDATE`,
+  `QB_REMOTE_REBOOT` und `QB_REMOTE_DOCKER`.
+
+### Hinweis zum Update
+- Nur das Image wechselt (`QB_VERSION`), die `compose.yaml` bleibt. Auf den Hosts ändert sich nichts, bis du
+  Fernupdates dort freigibst: Befehl aus „Host hinzufügen“ noch einmal ausführen, dann `qb-remote --allow security`.
+
+### Abhängigkeiten
+- Neu: `webauthn` (py_webauthn, BSD-3-Clause) mit `cbor2`, `pyOpenSSL`, `pyasn1`, `pyasn1-modules`; `segno`
+  (QR-Code, BSD-3-Clause).
+
 ## 0.9.8 – 2026-12-04
 
 ### Oberfläche

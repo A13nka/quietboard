@@ -143,6 +143,11 @@ class Store:
             cur = self._db.execute(sql, args)
             return cur.lastrowid or cur.rowcount
 
+    def _n(self, sql: str, args: tuple = ()) -> int:
+        """Anzahl geänderter Zeilen (UPDATE/DELETE). _x gibt bei UPDATE die ID des letzten INSERT zurück."""
+        with self._lock:
+            return self._db.execute(sql, args).rowcount
+
     # ------------------------------------------------------------ Einrichtung
     def has_users(self) -> bool:
         return bool(self._q("SELECT 1 FROM users LIMIT 1"))
