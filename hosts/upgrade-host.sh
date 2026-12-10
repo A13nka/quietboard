@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# upgrade-host.sh – tauscht auf einem bestehenden Host nur `hc` und `updates-report` gegen die Fassung aus diesem
-# Paket. Für Hosts, die von Hand oder mit älteren Skripten eingerichtet wurden. Agent, Timer, apt-Hook und
-# Sicherheitsupdates bleiben unberührt; es wird kein Dienst neu gestartet.
+# upgrade-host.sh – tauscht auf einem bestehenden Host nur `hc`, `updates-report` und `qb-remote` gegen die Fassung
+# aus diesem Paket. Für Hosts, die von Hand oder mit älteren Skripten eingerichtet wurden. Agent, apt-Hook und
+# Sicherheitsupdates bleiben unberührt; es wird kein Dienst neu gestartet. Neu angelegt wird nur der Timer
+# qb-remote.timer (Updates aus der App) – er tut nichts, solange QB_REMOTE_UPDATE nicht freigegeben ist.
 #
 #   sudo bash upgrade-host.sh               prüfen und zeigen, was sich ändern würde (ändert nichts)
 #   sudo bash upgrade-host.sh --apply       austauschen; alte Fassungen bleiben als *.bak-qb liegen
@@ -12,6 +13,9 @@
 #   --no-report   updates-report danach nicht gleich ausführen
 #   --register    eigenes Melde-Token für diesen Host holen (ab Server v0.9) und in /etc/hc.conf eintragen; nutzt
 #                 QB_INSTALL_TOKEN (Installer-Token aus der App) oder, solange erlaubt, das bisherige gemeinsame Token
+#   --remote=no|security|all   Updates aus der App freigeben (QB_REMOTE_UPDATE, ab Server v0.10; Standard: unverändert)
+#   --remote-reboot            zusätzlich Neustart auf Anforderung erlauben (QB_REMOTE_REBOOT=yes)
+#   --remote-docker            bei "alle Updates" auch Docker-Pakete (QB_REMOTE_DOCKER=yes; startet alle Container neu)
 # Fehlt HC_PING_BASE oder STATUS_INGEST_URL in /etc/hc.conf (ältere Skripte hatten dafür einen eingebauten Standard),
 # die Werte mitgeben:
 #   sudo QB_PING_BASE=http://<server>:8000/ping QB_INGEST_URL=http://<server>:8088/api/ingest/updates bash upgrade-host.sh --apply
@@ -23,9 +27,13 @@ CONF=$ROOT/etc/hc.conf
 BAK=.bak-qb
 LIST=$ROOT/var/backups/quietboard-upgrade.list   # Dateien, die --fix-stdin geändert hat (für --rollback)
 here=$(cd "$(dirname "$0")" && pwd)
-FILES=(hc updates-report)
+pkg=$here   # das entpackte Paket selbst (z. B. /root/quietboard-vX/) nicht nach Pipe-Stellen durchsuchen
+[ -f "$here/../install.sh" ] && pkg=$(cd "$here/.." && pwd)
+FILES=(hc updates-report qb-remote)
+UNITS=(qb-remote.service qb-remote.timer)
+SYSTEMD=$ROOT/etc/systemd/system
 
-mode=check fix_stdin=0 report=1 register=0
+mode=check fix_stdin=0 report=1 register=0 remote="" remote_reboot=0 remote_docker=0
 for a in "$@"; do
   case $a in
     --apply) mode=apply ;;
@@ -33,7 +41,11 @@ for a in "$@"; do
     --fix-stdin) fix_stdin=1 ;;
     --no-report) report=0 ;;
     --register) register=1 ;;
-    -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
+    --remote=no|--remote=security|--remote=all) remote=${a#--remote=} ;;
+    --remote=*) echo "--remote: no, security oder all" >&2; exit 2 ;;
+    --remote-reboot) remote_reboot=1 ;;
+    --remote-docker) remote_docker=1 ;;
+    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
     *) echo "Unbekannte Option: $a" >&2; exit 2 ;;
   esac
 done
@@ -53,7 +65,7 @@ pipe_files() {
     "$ROOT/etc/cron.monthly" "$ROOT/var/spool/cron/crontabs" "$ROOT/etc/systemd/system" "$ROOT/usr/local/bin" \
     "$ROOT/usr/local/sbin" "$ROOT/root" "$ROOT/opt"; do
     [ -e "$d" ] || continue
-    find "$d" -maxdepth 3 -type f -size -512k ! -name "*$BAK" ! -path "$BIN/hc" ! -path "$here/*" 2>/dev/null
+    find "$d" -maxdepth 3 -type f -size -512k ! -name "*$BAK" ! -path "$BIN/hc" ! -path "$pkg/*" 2>/dev/null
   done | sort -u | while IFS= read -r f; do
     grep -IqE "$PIPE_RE" "$f" 2>/dev/null && printf '%s\n' "$f"
   done
@@ -65,6 +77,13 @@ if [ "$mode" = rollback ]; then
     if [ -e "$BIN/$f$BAK" ]; then mv "$BIN/$f$BAK" "$BIN/$f"; say "zurück: $BIN/$f"; n=$((n + 1)); fi
   done
   if [ -e "$CONF$BAK" ]; then mv "$CONF$BAK" "$CONF"; say "zurück: $CONF"; n=$((n + 1)); fi
+  if [ -e "$BIN/qb-remote" ] && [ ! -e "$BIN/qb-remote$BAK" ] && [ -e "$SYSTEMD/qb-remote.timer$BAK-neu" ]; then
+    # qb-remote kam erst mit diesem Skript: wieder entfernen
+    [ -n "$ROOT" ] || systemctl disable --now qb-remote.timer >/dev/null 2>&1 || true
+    rm -f "$BIN/qb-remote" "$SYSTEMD/qb-remote.service" "$SYSTEMD/qb-remote.timer" "$SYSTEMD/qb-remote.timer$BAK-neu"
+    [ -n "$ROOT" ] || systemctl daemon-reload
+    say "entfernt: qb-remote und Timer"; n=$((n + 1))
+  fi
   if [ -f "$LIST" ]; then
     while IFS= read -r f; do
       if [ -e "$f$BAK" ]; then mv "$f$BAK" "$f"; say "zurück: $f"; n=$((n + 1)); fi
@@ -79,6 +98,9 @@ fi
 for f in "${FILES[@]}"; do
   [ -f "$here/$f" ] || { echo "$here/$f fehlt – Skript aus dem entpackten Paket (…/hosts/) starten" >&2; exit 1; }
   bash -n "$here/$f" || { echo "$here/$f: Syntaxfehler" >&2; exit 1; }
+done
+for f in "${UNITS[@]}"; do
+  [ -f "$here/$f" ] || { echo "$here/$f fehlt – Skript aus dem entpackten Paket (…/hosts/) starten" >&2; exit 1; }
 done
 [ -f "$CONF" ] || { echo "$CONF fehlt – dieser Host ist anders eingerichtet. Neue Hosts: Befehl aus \"Host hinzufügen\"." >&2; exit 1; }
 
@@ -105,6 +127,20 @@ for x in ${missing[@]+"${missing[@]}"}; do say "  FEHLT: $x"; done
 has_key STATUS_HOST || say "  Hinweis: STATUS_HOST fehlt – der Host meldet sich als $(hostname -s)"
 if grep -qE "^STATUS_INGEST_TOKEN=['\"]?qbh_" "$CONF"; then say "  Melde-Token: eigenes für diesen Host"
 else say "  Melde-Token: gemeinsames (eigenes holen mit --register, ab Server v0.9)"; fi
+# shellcheck disable=SC1090
+cur=$( . "$CONF"; printf '%s %s %s' "${QB_REMOTE_UPDATE:-no}" "${QB_REMOTE_REBOOT:-no}" "${QB_REMOTE_DOCKER:-no}")
+read -r cur_upd cur_boot cur_dock <<<"$cur"
+new_upd=${remote:-$cur_upd} new_boot=$cur_boot new_dock=$cur_dock
+[ "$remote_reboot" = 1 ] && new_boot=yes
+[ "$remote_docker" = 1 ] && new_dock=yes
+if [ "$new_upd $new_boot $new_dock" = "$cur" ]; then
+  say "  Updates aus der App: $cur_upd (Neustart: $cur_boot, Docker: $cur_dock)"
+else
+  say "  Updates aus der App: $cur_upd → $new_upd (Neustart: $cur_boot → $new_boot, Docker: $cur_dock → $new_dock)"
+fi
+if [ "$new_upd" != no ] && ! grep -qE "^STATUS_INGEST_TOKEN=['\"]?qbh_" "$CONF" && [ "$register" != 1 ]; then
+  say "  Hinweis: Updates aus der App brauchen das eigene Melde-Token – --register mitgeben"
+fi
 
 say "== Stellen, die Text in \"hc ping\" pipen (brauchen künftig ein \"-\" am Ende)"
 pipes=()
@@ -137,6 +173,22 @@ chmod 600 "$CONF"
 [ -n "$ROOT" ] || chown root:root "$CONF"
 mkdir -p "$BIN"
 for f in "${FILES[@]}"; do install -m 0755 "$here/$f" "$BIN/$f"; say "  $BIN/$f"; done
+mkdir -p "$SYSTEMD"
+[ -e "$SYSTEMD/qb-remote.timer" ] || touch "$SYSTEMD/qb-remote.timer$BAK-neu"   # Merker für --rollback
+for f in "${UNITS[@]}"; do install -m 0644 "$here/$f" "$SYSTEMD/$f"; done
+say "  $SYSTEMD/qb-remote.{service,timer}"
+setk() { # <schlüssel> <wert> – nur diesen Schlüssel in hc.conf ersetzen
+  local t; t=$(mktemp); grep -v "^$1=" "$CONF" > "$t" || true
+  printf '%s=%s\n' "$1" "$2" >> "$t"; cat "$t" > "$CONF"; rm -f "$t"
+}
+if [ "$new_upd $new_boot $new_dock" != "$cur" ]; then
+  setk QB_REMOTE_UPDATE "$new_upd"; setk QB_REMOTE_REBOOT "$new_boot"; setk QB_REMOTE_DOCKER "$new_dock"
+  say "  Updates aus der App: $new_upd (Neustart: $new_boot, Docker: $new_dock)"
+fi
+if [ -z "$ROOT" ]; then
+  systemctl daemon-reload
+  systemctl enable --now qb-remote.timer >/dev/null 2>&1 && say "  qb-remote.timer aktiv"
+fi
 
 if [ "$register" = 1 ]; then
   # shellcheck disable=SC1090

@@ -14,3 +14,9 @@ STATUS_HOST=
 
 # Optional, nur auf Mailcow-Hosts: Release-Prüfung über update.sh --check
 #MAILCOW_DIR=/opt/mailcow-dockerized
+
+# Updates aus der App (qb-remote, Timer alle 5 min). Die App schickt keine Befehle: Der Host fragt nach und führt nur
+# aus, was hier freigegeben ist. no = fragt gar nicht erst nach.
+#QB_REMOTE_UPDATE=no          # no | security | all
+#QB_REMOTE_REBOOT=no          # no | yes
+#QB_REMOTE_DOCKER=no          # yes: Docker-Pakete bei "all" mitnehmen (startet alle Container neu)

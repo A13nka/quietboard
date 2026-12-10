@@ -47,7 +47,7 @@ test:   ## Unit- und API-Tests
 lint:   ## ruff + shellcheck (per Docker, feste Version)
 	$(VENV)/bin/ruff check .
 	$(VENV)/bin/ruff format --check .
-	docker run --rm -e LANG=C.UTF-8 -v "$(CURDIR):/mnt" -w /mnt koalaman/shellcheck:v0.11.0 install.sh hosts/*.sh hosts/hc hosts/updates-report dev/fakehost/run.sh scripts/*.sh $(wildcard deploy/*/*.sh)
+	docker run --rm -e LANG=C.UTF-8 -v "$(CURDIR):/mnt" -w /mnt koalaman/shellcheck:v0.11.0 install.sh hosts/*.sh hosts/hc hosts/updates-report hosts/qb-remote dev/fakehost/run.sh scripts/*.sh $(wildcard deploy/*/*.sh)
 
 check-private: ## persönliche Werte (.private-patterns, nicht im Repo) im Repo suchen
 	@scripts/check-private.sh

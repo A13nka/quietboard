@@ -49,6 +49,7 @@ QuietBoard installs both, configures them for you and puts one calm view on top 
 - **Quiet when fine, loud when not** – push, mail or Signal when a host goes down, a backup is missing or security updates pile up. Otherwise one **morning digest**.
 - **Sets itself up** – one command installs the stack; Healthchecks and Beszel are provisioned automatically, alerts included.
 - **One command per host** – Beszel agent (Docker or binary), job helper `hc`, update report and automatic security updates. Debian, Ubuntu, Proxmox and Synology.
+- **Updates from the app** – install pending updates or reboot a host with one tap, confirmed with a passkey or an authenticator app. Hosts only run fixed actions they allow themselves.
 - **No cloud required** – runs entirely in your LAN or VPN. Cloudflare, Tailscale and friends are optional.
 - **Accounts and roles** – admins and read-only users, API tokens for your own scripts, login throttling, optional Cloudflare Access.
 - **Jobs in a few clicks** – templates for backup scripts, cron jobs, certificates, Proxmox VE/PBS and tools with a ping URL; QuietBoard shows exactly what to put where. Prefer files? `checks.yaml` works too.

@@ -49,6 +49,7 @@ QuietBoard installiert beide, richtet sie für dich ein und legt eine ruhige Ans
 - **Still bei Erfolg, laut bei Fehlern** – Push, Mail oder Signal, wenn ein Host ausfällt, ein Backup fehlt oder Security-Updates liegen bleiben. Sonst eine **Morgenmeldung**.
 - **Richtet sich selbst ein** – ein Befehl installiert den Stack; Healthchecks und Beszel werden samt Alarmen automatisch eingerichtet.
 - **Ein Befehl pro Host** – Beszel-Agent (Docker oder Binary), Job-Helfer `hc`, Update-Bericht und automatische Sicherheitsupdates. Debian, Ubuntu, Proxmox und Synology.
+- **Updates aus der App** – ausstehende Updates einspielen oder einen Host neu starten, mit einem Tipp, bestätigt per Passkey oder Authenticator-App. Hosts führen nur feste Aktionen aus, die sie selbst erlauben.
 - **Keine Cloud nötig** – läuft komplett im LAN oder VPN. Cloudflare, Tailscale & Co. sind optional.
 - **Konten und Rollen** – Admins und Nur-Lesen-Benutzer, API-Tokens für eigene Skripte, Schutz gegen Login-Raten, optional Cloudflare Access.
 - **Jobs mit wenigen Klicks** – Vorlagen für Backup-Skripte, Cronjobs, Zertifikate, Proxmox VE/PBS und Software mit Ping-URL; QuietBoard zeigt genau, was wo einzutragen ist. Lieber als Datei? `checks.yaml` geht auch.

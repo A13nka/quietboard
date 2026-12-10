@@ -19,6 +19,9 @@ Every function of the interface goes through this API. Base: `http://<server>:80
 | `POST /api/ingest/pve?source=pve\|pbs&host=<name>` | PVE/PBS webhook | event → matching job or message |
 | `POST /api/ingest/beszel` | Beszel webhook | only from the Beszel container or with token |
 | `GET /api/install/host.sh` | – | filled-in host installer |
+| `GET /api/ingest/remote/next` | – | host token only: next update request for this host (`204` = nothing) |
+| `POST /api/ingest/remote/{id}/start` · `…/result` | `{"status":"done\|failed\|refused","rc","log","note"}` | host token of the own host only: start and result |
+| `POST /api/ingest/remote/{id}/progress` | `{"phase":"download\|install","pct":0–100,"item"}` | host token of the own host only: progress for display |
 
 Priorities in the API keep their German names: `kritisch` (critical), `normal`, `info`.
 
@@ -43,6 +46,11 @@ Priorities in the API keep their German names: `kritisch` (critical), `normal`, 
 | `GET /api/hosts/install-command` · `GET /api/agent` | admin | host command · agent values (KEY, TOKEN, HUB_URL) |
 | `GET/POST /api/users` · `PATCH/DELETE /api/users/{id}` | admin | manage users |
 | `GET /api/system` | all | version, state of the engines |
+| `GET /api/mfa` · `POST /api/mfa/enroll-code` | all (not via API token) | own factors · setup code for the first factor into the log |
+| `POST /api/mfa/challenge` · `POST /api/mfa/confirm` | all (not via API token) | confirm: `{"passkey": …}`, `{"totp":"123456"}` or `{"code":"ABCD-EFGH"}` → `{"grant"}` (valid 2 min for exactly one action) |
+| `POST /api/mfa/passkey/options` · `POST /api/mfa/passkey` · `POST /api/mfa/totp/begin` · `POST /api/mfa/totp` · `POST /api/mfa/{id}/delete` | all (not via API token) | manage factors, each with `grant` (for TOTP at `begin` or when finishing) |
+| `POST /api/hosts/{name}/remote` | admin (not via API token) | `{"action":"security\|all\|reboot","grant"}` – update request |
+| `GET /api/remote` · `GET /api/remote/{id}` · `POST /api/remote/{id}/cancel` | all (log admin only) · admin · admin | requests and log · withdraw |
 | `POST /api/auth/password` · `POST /api/auth/logout` | all | own password · sign out |
 | `GET /healthz` | no sign-in | 200 as long as the app polls data (for external watchers) |
 

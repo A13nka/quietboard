@@ -68,3 +68,12 @@ def test_lockfile_matches_direct_requirements():
         if m:
             name = m.group(1).lower().replace("_", "-")
             assert lock.get(name) == m.group(2), f"{name}: requirements.txt {m.group(2)} ≠ requirements.lock {lock.get(name)} – make lock"
+
+
+def test_docker_package_list_matches_host_script():
+    import re
+
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    script = (STATIC.parent.parent / "hosts" / "qb-remote").read_text(encoding="utf-8")
+    ui = set(re.findall(r"'([^']+)'", re.search(r"const DKP=\[([^\]]+)\]", html).group(1)))
+    assert ui == set(re.search(r"DOCKER_PKGS=\(([^)]+)\)", script).group(1).split())

@@ -83,7 +83,9 @@ def apply(state: dict, updates: dict, flags: dict, events: list, now: dt.datetim
                 {"pkg": p, "from": f, "to": t, "security": sec, "since": iso(now - dt.timedelta(hours=age))} for p, f, t, sec, age in items
             ],
         }
-    flags["docker01"] = {"reboot": True, "checked": iso(now)}
+    # Updates aus der App: docker01 erlaubt alles samt Neustart, proxmox nur Sicherheitsupdates
+    flags["docker01"] = {"reboot": True, "checked": iso(now), "remote": {"update": "all", "reboot": True, "docker": False}}
+    flags["proxmox"] = {"remote": {"update": "security", "reboot": False, "docker": False}}
     events.insert(
         0,
         {

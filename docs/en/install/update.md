@@ -58,9 +58,10 @@ Run the command from **System → Add host** again – it replaces agent, `hc` a
 
 ### Hosts by hand (without the installer)
 
-For hosts that were set up by hand or with older scripts, or if only `hc` and `updates-report` should be renewed: the
-release package contains `hosts/upgrade-host.sh`. It replaces **only** these two files. Agent, timer, apt hook and
-security updates stay untouched, and no service is restarted.
+For hosts that were set up by hand or with older scripts, or if only the host scripts should be renewed: the release
+package contains `hosts/upgrade-host.sh`. It replaces **only** `hc`, `updates-report` and `qb-remote` and creates the
+timer `qb-remote.timer`, which does nothing until you allow it ([Updates from the app](../hosts/remote-updates.md)).
+Agent, apt hook and security updates stay untouched, and no service is restarted.
 
 ```bash
 V=v0.7.0                                   # desired version

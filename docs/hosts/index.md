@@ -60,6 +60,7 @@ Der Ping-Key von Healthchecks gilt weiter für das ganze Projekt: Healthchecks k
 
 - **Alarme in Beszel:** Status (nach 5 Minuten offline), Disk > 90 % (10 min), RAM > 95 % (15 min). Beszel meldet an QuietBoard, QuietBoard benachrichtigt per Push/Mail/Signal. Anpassen in der Beszel-Oberfläche.
 - **Updates:** erscheinen unter „Updates“, sortiert nach Dringlichkeit. Security-Updates, die länger als 48 Stunden offen sind, lösen eine Meldung aus – dann hat die Automatik nicht gegriffen.
+- **Updates aus der App:** `qb-remote` und sein Timer sind installiert, aber aus, bis du sie auf dem Host freigibst – siehe [Updates aus der App](remote-updates.md).
 
 ## Docker-Hosts ohne Shell-Zugriff (Portainer, Dockge, NAS-Oberflächen)
 

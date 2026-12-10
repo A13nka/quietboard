@@ -1,0 +1,11 @@
+[Unit]
+Description=QuietBoard: Update-Anforderungen abholen und ausführen
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/qb-remote
+# Updates dürfen dauern; ein hängender Lauf endet nach 2 h (die App meldet nach 3 h „keine Rückmeldung“)
+TimeoutStartSec=2h
+Nice=10
