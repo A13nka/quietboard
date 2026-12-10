@@ -9,7 +9,9 @@
 #   QB_HUB_URL, QB_AGENT_KEY, QB_AGENT_TOKEN   Beszel-Agent (meldet sich per Universal-Token selbst an)
 # Optional:
 #   QB_HOST=name                 Name in QuietBoard (Standard: hostname -s)
-#   QB_AGENT_MODE=auto|docker|binary   Standard auto: Docker, wenn vorhanden, sonst Binary + systemd
+#   QB_AGENT_MODE=auto|docker|binary|keep   Standard auto: Docker, wenn vorhanden, sonst Binary + systemd. Ein Agent, den
+#                                QuietBoard nicht angelegt hat, bleibt dabei unangetastet; keep: Agent nie anfassen
+#   QB_AGENT_REPLACE=1           einen fremden Agent doch ersetzen (Zusatzlaufwerke und Token eines Containers bleiben)
 #   QB_SECURITY_UPDATES=1|0      automatische Debian-Sicherheitsupdates (Standard 1; ohne Reboot, Docker ausgenommen)
 #   QB_REMOTE_UPDATE=no|security|all   Updates aus der App erlauben (Standard: unverändert, neu: no)
 #   QB_REMOTE_REBOOT=no|yes      Neustart auf Anforderung aus der App (Standard: unverändert, neu: no)
@@ -75,6 +77,23 @@ qb_register
 if [ "$QB_AGENT_MODE" = auto ]; then
   if command -v docker >/dev/null && docker info >/dev/null 2>&1; then QB_AGENT_MODE=docker; else QB_AGENT_MODE=binary; fi
 fi
+# Ein vorhandener Agent, der nicht von QuietBoard stammt, bleibt: Sonst gingen seine Einstellungen verloren (z. B.
+# Zusatzlaufwerke), und mit dem neuen Token stünde der Host in Beszel doppelt.
+foreign="" foreign_hub=""
+unit=$(systemctl cat beszel-agent.service 2>/dev/null || true)
+if [ -n "$unit" ] && ! grep -q 'Beszel Agent (QuietBoard)' <<<"$unit"; then
+  foreign="Dienst beszel-agent.service"
+fi
+if command -v docker >/dev/null; then
+  while read -r c; do
+    [ -n "$c" ] || continue
+    [ "$(docker inspect -f '{{index .Config.Labels "quietboard.agent"}}' "$c" 2>/dev/null)" = 1 ] && continue
+    foreign="Container $c"
+    foreign_hub=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$c" | sed -n 's/^HUB_URL=//p' | head -1)
+    break
+  done < <({ docker ps -a --format '{{.Names}} {{.Image}}' 2>/dev/null || true; } | awk '$1 == "beszel-agent" || $2 ~ /(^|\/)beszel-agent(-[a-z]+)?([:@]|$)/ {print $1}')
+fi
+if [ -n "$foreign" ] && [ "${QB_AGENT_REPLACE:-0}" != 1 ]; then QB_AGENT_MODE=keep; fi
 echo "QuietBoard: binde $QB_HOST an (Agent: $QB_AGENT_MODE, Sicherheitsupdates: $QB_SECURITY_UPDATES)"
 
 echo "== hc, updates-report und qb-remote"
@@ -126,17 +145,32 @@ if [ "$QB_SECURITY_UPDATES" = 1 ]; then
 fi
 
 echo "== Beszel-Agent $BESZEL_VERSION ($QB_AGENT_MODE)"
-if [ "$QB_AGENT_MODE" = docker ]; then
+if [ "$QB_AGENT_MODE" = keep ]; then
+  echo "Vorhandener Agent bleibt unverändert${foreign:+: $foreign}"
+  if [ -z "$foreign" ]; then :
+  elif [ "${foreign_hub%/}" = "${QB_HUB_URL%/}" ]; then echo "Er meldet sich schon bei diesem Beszel."
+  else
+    echo "Erscheint der Host nicht in QuietBoard, trage KEY, TOKEN und HUB_URL im Agent ein (System → Host hinzufügen →"
+    echo "Manuell). Ersetzen statt behalten: den Befehl mit QB_AGENT_REPLACE=1 vor bash noch einmal ausführen."
+  fi
+elif [ "$QB_AGENT_MODE" = docker ]; then
   systemctl disable --now beszel-agent.service >/dev/null 2>&1 || true   # Wechsel von Binary auf Docker
-  if docker inspect beszel-agent >/dev/null 2>&1; then
-    if [ "$(docker inspect -f '{{index .Config.Labels "quietboard.agent"}}' beszel-agent)" != 1 ]; then
-      echo "Hinweis: Vorhandener Container beszel-agent (nicht von QuietBoard angelegt) wird ersetzt." >&2
-      echo "         Bisherige Einstellungen: $(docker inspect -f '{{range .Mounts}}{{.Source}}:{{.Destination}} {{end}}' beszel-agent)" >&2
+  extra=()
+  old=beszel-agent
+  case $foreign in "Container "*) old=${foreign#Container } ;; esac
+  if docker inspect "$old" >/dev/null 2>&1; then
+    if [ "$old" != beszel-agent ] || [ -n "$foreign" ]; then
+      # Zusatzlaufwerke übernehmen; mit dem bisherigen Token bleibt es in Beszel derselbe Eintrag
+      while IFS= read -r m; do [ -n "$m" ] && extra+=(-v "$m:ro"); done < <(docker inspect \
+        -f '{{range .Mounts}}{{if eq .Type "bind"}}{{println (printf "%s:%s" .Source .Destination)}}{{end}}{{end}}' "$old" | grep ':/extra-filesystems/' || true)
+      tok=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$old" | sed -n 's/^TOKEN=//p' | head -1)
+      if [ -n "$tok" ] && [ "${foreign_hub%/}" = "${QB_HUB_URL%/}" ]; then QB_AGENT_TOKEN=$tok; fi
+      echo "Container $old wird ersetzt (QB_AGENT_REPLACE=1), übernommene Zusatzlaufwerke: $((${#extra[@]} / 2))"
     fi
-    docker rm -f beszel-agent >/dev/null
+    docker rm -f "$old" >/dev/null
   fi
   docker run -d --name beszel-agent --label quietboard.agent=1 --restart unless-stopped --network host --memory 64m \
-    -v /var/run/docker.sock:/var/run/docker.sock:ro -v beszel-agent-data:/var/lib/beszel-agent \
+    -v /var/run/docker.sock:/var/run/docker.sock:ro -v beszel-agent-data:/var/lib/beszel-agent ${extra[@]+"${extra[@]}"} \
     -e KEY="$QB_AGENT_KEY" -e TOKEN="$QB_AGENT_TOKEN" -e HUB_URL="$QB_HUB_URL" -e LISTEN=45876 \
     "henrygd/beszel-agent:$BESZEL_VERSION" >/dev/null
   sleep 3

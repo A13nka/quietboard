@@ -132,3 +132,43 @@ def test_host_token_last_used_is_noted(client):
     report(client, "web01", bearer(tok))
     row = next(t for t in main.STORE.list_host_tokens() if t["host"] == "web01")
     assert row["last_used"] and row["last_used"] <= time.time()
+
+
+@pytest.fixture
+def own_address(client, monkeypatch):
+    monkeypatch.setattr(main, "BESZEL_PUBLIC", "https://beszel.example.org")
+    yield client
+    main.STORE.set_setting("host_url", "")
+
+
+def test_host_address_is_used_for_command_and_installer(own_address):
+    """Browser-Adresse und Adresse für Hosts sind verschieden, z. B. hinter Cloudflare Access."""
+    r = own_address.put("/api/settings", json={"host_url": "http://192.0.2.10:8088/"})
+    assert r.status_code == 200 and r.json()["host_url"] == "http://192.0.2.10:8088"
+    assert " http://192.0.2.10:8088/api/install/host.sh | bash" in own_address.get("/api/hosts/install-command").json()["command"]
+    s = own_address.get("/api/install/host.sh", headers=LEGACY).text
+    assert "QB_INGEST_URL:-'http://192.0.2.10:8088/api/ingest/updates'" in s
+    assert "QB_REGISTER_URL:-'http://192.0.2.10:8088/api/install/register'" in s
+    assert "QB_HUB_URL:-'http://192.0.2.10:8090'" in s and "QB_PING_BASE:-'http://192.0.2.10:8000/ping'" in s
+    assert own_address.get("/api/agent").json()["hub_url"] == "http://192.0.2.10:8090"
+
+
+def test_without_host_address_nothing_changes(own_address):
+    assert "QB_HUB_URL:-'https://beszel.example.org'" in own_address.get("/api/install/host.sh", headers=LEGACY).text
+    j = own_address.get("/api/hosts/install-command").json()
+    assert j["command"].endswith("http://testserver/api/install/host.sh | bash") and j["blocked"] is False
+
+
+@pytest.mark.parametrize("bad", ["192.0.2.10:8088", "http://x/pfad", "http://x;id", "http://$(id)", "http://localhost:8088", "ftp://x"])
+def test_bad_host_address_is_rejected(own_address, bad):
+    assert own_address.put("/api/settings", json={"host_url": bad}).status_code == 400
+    assert own_address.get("/api/settings").json()["host_url"] == ""
+
+
+def test_command_is_blocked_behind_access_until_address_is_set(own_address, monkeypatch):
+    monkeypatch.setattr(main, "ALLOW_NO_AUTH", False)
+    me = {"id": 0, "email": "a@example.org", "name": "", "role": "admin", "via": "access"}
+    monkeypatch.setattr(main, "_access_user", lambda request: me)
+    assert own_address.get("/api/hosts/install-command").json()["blocked"] is True
+    main.STORE.set_setting("host_url", "http://192.0.2.10:8088")
+    assert own_address.get("/api/hosts/install-command").json()["blocked"] is False

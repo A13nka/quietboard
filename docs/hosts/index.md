@@ -16,7 +16,7 @@ Er installiert:
 | --- | --- |
 | **Beszel-Agent** | CPU, RAM, Disk, Netzwerk, Container. Meldet sich per Token selbst beim Hub an. Als **Docker-Container**, wenn Docker läuft, sonst als **Binary mit systemd**. |
 | **`hc`** | Ping-Helfer für eigene Skripte und Timer → [Jobs](../jobs.md) |
-| **`updates-report`** | meldet ausstehende Updates täglich und nach jedem `apt`-Lauf (apt-Hook), inklusive „Neustart nötig“ |
+| **`updates-report`** | meldet ausstehende Updates täglich und nach jedem `apt`-Lauf (apt-Hook) und nach jedem Neustart, inklusive „Neustart nötig“ |
 | **Sicherheitsupdates** | `unattended-upgrades` nur für Debian-Security, ohne automatischen Neustart, Docker ausgenommen |
 
 Optionen vor `bash`:
@@ -25,14 +25,24 @@ Optionen vor `bash`:
 | --- | --- |
 | `QB_HOST=nas` | Name in QuietBoard (Standard: bisheriger Name, bei neuen Hosts `hostname -s` in Kleinbuchstaben) |
 | `QB_AGENT_MODE=binary` oder `docker` | Agent-Art erzwingen (Standard: automatisch) |
+| `QB_AGENT_MODE=keep` | Agent gar nicht anfassen |
+| `QB_AGENT_REPLACE=1` | einen fremden Agent ersetzen; Zusatzlaufwerke eines Containers werden übernommen |
 | `QB_SECURITY_UPDATES=0` | keine automatischen Sicherheitsupdates einrichten |
 
 Beispiel: `… | QB_HOST=pve QB_SECURITY_UPDATES=0 bash`
 
 Erneut ausführen ist gefahrlos (Aktualisieren): Name und eigene Zeilen in `/etc/hc.conf` (z. B. `MAILCOW_DIR`) bleiben,
-das Agent-Programm wird gegen seine Prüfsumme geprüft. Ein vorhandener Container `beszel-agent`, den nicht QuietBoard
-angelegt hat, wird mit Hinweis ersetzt. Der Token im Befehl erlaubt das Melden an diesen Server – nicht öffentlich
+das Agent-Programm wird gegen seine Prüfsumme geprüft. Ein Beszel-Agent, den nicht QuietBoard angelegt hat (eigener
+Compose-Stack, Installer von Beszel), bleibt unverändert, samt Zusatzlaufwerken und Verlauf. Der Token im Befehl erlaubt das Melden an diesen Server – nicht öffentlich
 teilen, und den Befehl nur im LAN, per VPN oder über HTTPS ausführen ([Netzwerk](../install/network.md)).
+
+### Adresse für Hosts
+
+Der Befehl nutzt die Adresse, unter der du die App gerade geöffnet hast. Erreichen deine Hosts den Server anders, z. B.
+über das Heimnetz oder ein VPN, während du die App über eine Domain mit Cloudflare Access öffnest, trag sie unter
+**System → Host hinzufügen → Adresse für Hosts** ein, z. B. `http://10.20.0.1:8088` (oder `HOST_URL` in `.env`). Sie gilt
+für den Befehl, die Update-Berichte und den Beszel-Hub (gleicher Name, Port 8090); für Pings gilt weiter
+`HC_PING_ENDPOINT`, falls gesetzt. Hinter Cloudflare Access zeigt die App den Befehl erst, wenn die Adresse eingetragen ist.
 
 !!! note "Agent und Docker"
     Als Binary kommt der Agent-Benutzer `beszel` in die Gruppe `docker`, damit er Container-Werte lesen kann. Diese
@@ -105,3 +115,4 @@ Die Einstellungen aus der Oberfläche haben Vorrang vor `hosts:` in `checks.yaml
 
 1. Auf dem Host [deinstallieren](../install/backup.md#deinstallation) – sonst meldet sich der Agent gleich wieder an.
 2. In der App: Host aufklappen → *Einstellungen* → **Host entfernen**. Das löscht ihn in Beszel samt Verlauf, seine Update-Berichte und Einstellungen. Jobs des Hosts bleiben und lassen sich unter *Jobs* einzeln löschen.
+   Steht ein Host doppelt in Beszel, heißt der Knopf **Nur diesen Eintrag entfernen**: Der andere behält Verlauf, Jobs und Freigaben.

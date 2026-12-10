@@ -18,6 +18,7 @@
 | `HC_PUBLIC_URL` | leer: Adresse, unter der die App geöffnet wurde, Port 8000 | Adresse der Healthchecks-Oberfläche |
 | `HC_PING_ENDPOINT` | wie `HC_PUBLIC_URL` + `/ping/` | Ping-Adresse, die Hosts verwenden |
 | `BESZEL_PUBLIC_URL` | leer: wie oben, Port 8090 | Hub-Adresse für Agents und Browser |
+| `HOST_URL` | leer: Adresse aus dem Browser | Adresse der App für Hosts, z. B. `http://10.20.0.1:8088`; die Einstellung unter System hat Vorrang |
 | `HC_ALLOWED_HOSTS` | `*` | Namen, unter denen Healthchecks Anfragen annimmt; enger: `healthchecks,<IP>,<Name>` |
 | `QB_VERSION` | Version der `compose.yaml` | App-Version: `latest`, `v0`, `v0.9`, `v0.9.5`, `edge` |
 

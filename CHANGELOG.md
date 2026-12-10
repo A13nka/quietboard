@@ -6,6 +6,23 @@ mit Quellcode, Installationspaket, `compose.yaml`, `env.example`, `install.sh`, 
 
 ## Unveröffentlicht
 
+### Behoben
+- **„Neustart nötig“ blieb nach einem Neustart von Hand stehen**, bis zum nächsten Tagesbericht. Der Host schickt jetzt
+  nach jedem Neustart einen frischen Update-Bericht (`qb-remote`, etwa 2 min nach dem Start).
+- **„Host entfernen“ löschte in Beszel alle Einträge mit demselben Namen**, bei einem doppelten Host also auch den
+  richtigen samt Verlauf. Jetzt geht nur der gewählte Eintrag weg, der andere behält Verlauf, Jobs und Freigaben.
+- **„Host hinzufügen“ ersetzte einen vorhandenen Beszel-Agent**, den QuietBoard nicht angelegt hat. Zusatzlaufwerke gingen
+  verloren, und der Host stand doppelt in Beszel. Er bleibt jetzt unverändert; `QB_AGENT_REPLACE=1` ersetzt ihn und
+  übernimmt Zusatzlaufwerke und Token, `QB_AGENT_MODE=keep` fasst den Agent nie an.
+
+### Neu
+- **Adresse für Hosts** (System → Host hinzufügen, oder `HOST_URL`): für Server, die Hosts unter einer anderen Adresse
+  erreichen als der Browser. Hinter Cloudflare Access bekam der Host bisher die Anmeldeseite statt des Skripts.
+
+### Hinweis zum Update
+- Auf schon angebundenen Hosts den Befehl aus „Host hinzufügen“ noch einmal ausführen oder `upgrade-host.sh --apply`, damit
+  der Bericht nach dem Neustart kommt. Der Server geht ohne weitere Schritte.
+
 ## 0.10.0 – 2026-12-10
 
 ### Neu

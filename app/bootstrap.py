@@ -279,17 +279,25 @@ async def ensure_personal_user(base_url: str, admin_email: str, admin_password: 
         await _ensure_user(cli, {"Authorization": su["token"]}, email.strip().lower(), password, "admin")
 
 
-async def delete_beszel_system(base_url: str, admin_email: str, admin_password: str, name: str) -> bool:
-    """Host aus Beszel entfernen (Superuser). False, wenn es ihn dort nicht gibt."""
+class AmbiguousSystem(Exception):
+    """Mehrere Einträge mit diesem Namen, aber keine id angegeben."""
+
+
+async def delete_beszel_system(base_url: str, admin_email: str, admin_password: str, name: str, sid: str = "") -> tuple[bool, int]:
+    """Einen Host aus Beszel entfernen (Superuser), samt Verlauf. Rückgabe: (entfernt, übrige Einträge mit dem Namen).
+    Steht der Name mehrfach da, entscheidet die id – ohne sie wird nichts gelöscht (AmbiguousSystem)."""
     async with httpx.AsyncClient(base_url=base_url, timeout=15) as cli:
         su = await _superuser(cli, admin_email, admin_password)
         h = {"Authorization": su["token"]}
-        r = await cli.get("/api/collections/systems/records", params={"filter": f"name={json.dumps(name)}", "perPage": 5}, headers=h)
+        r = await cli.get("/api/collections/systems/records", params={"filter": f"name={json.dumps(name)}", "perPage": 100}, headers=h)
         r.raise_for_status()
         items = r.json().get("items", [])
-        for it in items:
+        hit = [it for it in items if it["id"] == sid] if sid else items
+        if len(hit) > 1:
+            raise AmbiguousSystem
+        for it in hit:
             (await cli.delete(f"/api/collections/systems/records/{it['id']}", headers=h)).raise_for_status()
-        return bool(items)
+        return bool(hit), len(items) - len(hit)
 
 
 async def ensure_beszel_alerts(

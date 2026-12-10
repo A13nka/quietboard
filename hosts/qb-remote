@@ -14,7 +14,7 @@
 #   reboot    Ergebnis melden, dann shutdown -r +1
 #
 # Protokoll: /var/log/quietboard-remote.log. Aufruf von Hand (als root):
-#   qb-remote            prüft einmal
+#   qb-remote            prüft einmal (nach jedem Neustart schickt der erste Lauf außerdem einen frischen Update-Bericht)
 #   qb-remote --status   Freigabe und letzte Läufe
 #   qb-remote --allow security|all|no, --[no-]reboot, --[no-]docker   Freigabe in /etc/hc.conf ändern und der App melden
 #   qb-remote --help     alle Befehle
@@ -109,18 +109,22 @@ if [ "$show" = 1 ]; then
   [ ! -f "$LOG" ] || { echo; echo "Letzte Läufe ($LOG):"; tail -n 5 "$LOG"; }
   exit 0
 fi
-[ "$UPDATE" = no ] && [ "$REBOOT" != yes ] && exit 0   # nichts freigegeben: kein Netzverkehr
+
+# Nach jedem Neustart (auch von Hand) neu berichten – sonst stünde „Neustart nötig“ bis zum nächsten Morgen in der App.
+# $RUNDIR ist nach dem Neustart leer. Höchstens drei Versuche je Start, falls apt oder der Server gerade nicht geht.
+BOOTED=$RUNDIR/qb-remote-booted
+tries=$(cat "$BOOTED" 2>/dev/null || echo 0)
+case $tries in [0-3]) ;; *) tries=0 ;; esac
+if [ "$tries" -lt 3 ] && [ ! -f "$RUNDIR/qb-remote-rebooting" ] && command -v updates-report >/dev/null \
+  && echo $((tries + 1)) 2>/dev/null > "$BOOTED"; then
+  updates-report >/dev/null 2>&1 && echo 3 > "$BOOTED"
+fi
+[ "$UPDATE" = no ] && [ "$REBOOT" != yes ] && exit 0   # nichts freigegeben: nicht nachfragen
 
 : "${STATUS_INGEST_URL:?STATUS_INGEST_URL fehlt in $CONF}"
 : "${STATUS_INGEST_TOKEN:?STATUS_INGEST_TOKEN fehlt in $CONF}"
 BASE=${STATUS_REMOTE_URL:-${STATUS_INGEST_URL%/updates}/remote}
 mkdir -p "$STATE"; chmod 700 "$STATE"
-
-# Nach einem Neustart auf Anforderung gleich neu berichten – sonst stünde „Neustart nötig“ bis zum nächsten Morgen
-if [ -f "$STATE/rebooting" ] && [ ! -f "$RUNDIR/qb-remote-rebooting" ]; then
-  rm -f "$STATE/rebooting"
-  if command -v updates-report >/dev/null; then updates-report >/dev/null 2>&1 || true; fi
-fi
 
 # Token per Header-Datei an curl (nicht in der Prozessliste)
 HDR=$(mktemp); RESP=$(mktemp); BODY=$(mktemp); run=""
@@ -279,7 +283,7 @@ else
   result "$id" failed "$rc" "apt-get Exit $rc" "$run"
 fi
 if [ "$action" = reboot ]; then
-  touch "$STATE/rebooting" "$RUNDIR/qb-remote-rebooting" 2>/dev/null || true
+  touch "$RUNDIR/qb-remote-rebooting" 2>/dev/null || true
   shutdown -r +1 "QuietBoard: Neustart auf Anforderung" >> "$LOG" 2>&1
 fi
 exit "$rc"

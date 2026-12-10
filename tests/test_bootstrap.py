@@ -249,3 +249,36 @@ def test_personal_user_gets_admin_role(dirs, monkeypatch):
     # zweiter Lauf (z. B. neues Passwort) ändert den vorhandenen Benutzer statt einen zweiten anzulegen
     asyncio.run(bootstrap.ensure_personal_user("http://beszel", "admin@example.org", "su-pass", "du@example.org", "neu-123456789"))
     assert [u["password"] for u in fake.users.values() if u["email"] == "du@example.org"] == ["neu-123456789"]
+
+
+def beszel_systems(monkeypatch, *ids):
+    """Beszel mit mehreren Einträgen gleichen Namens; merkt sich die gelöschten."""
+    left, real = list(ids), httpx.AsyncClient
+
+    def handler(request):
+        if request.url.path.endswith("auth-with-password"):
+            return httpx.Response(200, json={"token": "su"})
+        if request.method == "DELETE":
+            left.remove(request.url.path.rsplit("/", 1)[1])
+            return httpx.Response(204)
+        return httpx.Response(200, json={"items": [{"id": i, "name": "web01"} for i in left]})
+
+    monkeypatch.setattr(bootstrap.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+    return left
+
+
+def delete_system(sid=""):
+    return asyncio.run(bootstrap.delete_beszel_system("http://beszel", "a@example.org", "pw", "web01", sid))
+
+
+def test_delete_removes_only_the_chosen_entry(monkeypatch):
+    left = beszel_systems(monkeypatch, "alt", "neu")
+    assert delete_system("neu") == (True, 1) and left == ["alt"]
+    assert delete_system() == (True, 0) and left == []
+
+
+def test_delete_without_id_refuses_duplicates(monkeypatch):
+    left = beszel_systems(monkeypatch, "alt", "neu")
+    with pytest.raises(bootstrap.AmbiguousSystem):
+        delete_system()
+    assert delete_system("fremd") == (False, 2) and left == ["alt", "neu"]
