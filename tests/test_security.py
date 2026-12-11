@@ -332,3 +332,40 @@ def test_proxy_names_resolved_in_background(monkeypatch):
         assert calls == ["cloudflared", "cloudflared"]
 
     asyncio.run(scenario())
+
+
+def test_slow_proxy_dns_does_not_delay_requests(monkeypatch):
+    """Gibt es den Container `cloudflared` nicht und antwortet das DNS träge, wartete nach dem Start jede Anfrage
+    zweimal nacheinander bis zu 5 s. Direkte Anfragen warten jetzt gar nicht, die über einen Proxy gemeinsam einmal."""
+    calls = []
+
+    async def scenario():
+        loop = asyncio.get_running_loop()
+
+        async def slow_getaddrinfo(name, port):
+            calls.append(name)
+            await asyncio.sleep(30)
+
+        monkeypatch.setattr(loop, "getaddrinfo", slow_getaddrinfo)
+        monkeypatch.setattr(security.TrustedProxies, "TIMEOUT", 0.3)
+        seen = []
+
+        async def app(scope, receive, send):
+            seen.append(scope)
+
+        mw = security.ShieldMiddleware(app, security.TrustedProxies("cloudflared"), security.TrustedProxies("cloudflared"))
+
+        def scope(*headers):
+            return {"type": "http", "path": "/healthz", "client": ("10.0.0.5", 1), "headers": list(headers)}
+
+        t0 = loop.time()
+        await mw(scope(), None, None)
+        assert loop.time() - t0 < 0.1 and calls == []
+        t0 = loop.time()
+        await asyncio.gather(*(mw(scope((b"x-forwarded-for", b"1.2.3.4")), None, None) for _ in range(5)))
+        assert loop.time() - t0 < 0.55  # nicht 2 × 0,3 s
+        assert len(calls) == 2  # je Liste eine Abfrage, nicht je Anfrage
+        assert all(s["client"][0] == "10.0.0.5" for s in seen)  # unbekannter Proxy: Angaben nicht geglaubt
+        assert all(s["qb_untrusted_forward"] for s in seen[1:])
+
+    asyncio.run(scenario())

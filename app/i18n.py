@@ -84,6 +84,7 @@ EN = {
     "Zweiter Faktor „{name}“ entfernt": "Second factor “{name}” removed",
     "Sicherheitsupdates": "Security updates",
     "alle Updates": "All updates",
+    "Host-Skripte": "Host scripts",
     "Neustart": "Reboot",
     "{what} für {host} nicht abgeholt": "{what} for {host} not picked up",
     "Anforderung nach 1 h verfallen": "Request expired after 1 h",

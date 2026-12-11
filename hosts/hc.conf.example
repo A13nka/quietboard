@@ -20,3 +20,4 @@ STATUS_HOST=
 #QB_REMOTE_UPDATE=no          # no | security | all
 #QB_REMOTE_REBOOT=no          # no | yes
 #QB_REMOTE_DOCKER=no          # yes: Docker-Pakete bei "all" mitnehmen (startet alle Container neu)
+#QB_REMOTE_SCRIPTS=no         # yes: QuietBoard-Skripte aus der App aktualisieren, nur mit gültiger Signatur

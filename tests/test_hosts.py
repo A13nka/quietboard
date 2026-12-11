@@ -1,5 +1,6 @@
 """Shell-Helfer auf den Hosts und bei der Installation (laufen mit bash, ohne Netz nach außen)."""
 
+import hashlib
 import http.server
 import shutil
 import subprocess
@@ -198,3 +199,31 @@ def test_upgrade_remote_options(tmp_path):
     assert (tmp_path / "etc" / "hc.conf").read_text() == LEGACY_CONF
     assert not (tmp_path / "usr" / "local" / "bin" / "qb-remote").exists()
     assert not (tmp_path / "etc" / "systemd" / "system" / "qb-remote.timer").exists()
+
+
+def test_upgrade_installs_version_and_key_only_if_they_match(tmp_path):
+    """Version und Prüfschlüssel für „Host-Skripte aus der App“; ein Manifest, das nicht passt, zählt nicht."""
+    _legacy_host(tmp_path)
+    pkg = tmp_path / "root" / "quietboard-v9.9.9"
+    shutil.copytree(ROOT / "hosts", pkg / "hosts")
+    (pkg / "install.sh").write_text("#!/bin/sh\n")
+    h = pkg / "hosts"
+    (h / "release-signers").write_text("quietboard-hosts ssh-ed25519 AAAA\n")
+    names = ("hc", "qb-remote", "release-signers", "updates-report")
+    sums = "".join(f"{hashlib.sha256((h / n).read_bytes()).hexdigest()}  {n}\n" for n in names)
+    (h / "scripts.manifest").write_text(f"# x\nversion 0.10.2\n{sums}")
+    e = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "QB_ROOT": str(tmp_path), "QB_PING_BASE": "http://s/ping", "QB_INGEST_URL": "http://s/u"}
+
+    def apply(*args):
+        out = subprocess.run(["bash", str(h / "upgrade-host.sh"), "--apply", *args], capture_output=True, text=True, env=e, timeout=60)
+        assert out.returncode == 0, out.stdout + out.stderr
+        return out.stdout
+
+    share = tmp_path / "usr" / "local" / "share" / "quietboard"
+    assert "Skript-Version 0.10.2" in apply("--remote-scripts")
+    assert (share / "release-signers").exists() and "version 0.10.2" in (share / "scripts.manifest").read_text()
+    assert "QB_REMOTE_SCRIPTS=yes" in (tmp_path / "etc" / "hc.conf").read_text()
+    (h / "hc").write_text("#!/bin/sh\n")
+    apply()
+    assert not (share / "scripts.manifest").exists()
+    assert "QB_REMOTE_SCRIPTS=yes" in (tmp_path / "etc" / "hc.conf").read_text()  # Freigabe bleibt

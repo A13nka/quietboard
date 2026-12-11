@@ -19,6 +19,7 @@ if command -v gh >/dev/null; then
   ci=$(gh run list -w CI --commit "$(git rev-parse HEAD)" --json conclusion -q '.[0].conclusion' 2>/dev/null || true)
   [ "$ci" = success ] || { echo "CI auf diesem Commit nicht grün (${ci:-kein Lauf})" >&2; exit 1; }
 fi
+scripts/sign-hosts.sh --check || exit 1
 grep -q '^## Unveröffentlicht' CHANGELOG.md || { echo "CHANGELOG.md: Abschnitt '## Unveröffentlicht' fehlt" >&2; exit 1; }
 today=$(date +%Y-%m-%d)
 awk -v v="$v" -v d="$today" '/^## Unveröffentlicht/ && !done {print "## Unveröffentlicht\n"; print "## " v " – " d; done=1; next} {print}' \

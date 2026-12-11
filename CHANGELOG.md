@@ -6,6 +6,21 @@ mit Quellcode, Installationspaket, `compose.yaml`, `env.example`, `install.sh`, 
 
 ## Unveröffentlicht
 
+### Neu
+- **Host-Skripte aus der App aktualisieren** (Updates → Host-Skripte): Die App zeigt, welcher Host ältere QuietBoard-Skripte
+  hat, und erneuert sie per Knopf, auch alle auf einmal, bestätigt mit dem zweiten Faktor. Der Host muss es erlauben
+  (`qb-remote --scripts`) und tauscht nur, wenn die **Signatur** des Projekts stimmt und die Version nicht älter ist. Besteht
+  die neue Fassung ihren Selbsttest nicht, kommt die alte zurück. Doku: Hosts → Updates aus der App.
+- `qb-remote --version` und `--status` zeigen die Version der Skripte.
+
+### Behoben
+- **Nach einem Neustart der App dauerte die erste Seite bis zu 10 s**, wenn kein Cloudflare Tunnel läuft und das DNS im
+  Netz träge antwortet: Die App suchte erst den Container `cloudflared`. Direkte Zugriffe warten darauf nicht mehr.
+
+### Hinweis zum Update
+- Bestehende Hosts brauchen einmal noch den Weg von Hand: `upgrade-host.sh --apply --remote-scripts`. Den Befehl zeigt die
+  App beim Host an.
+
 ## 0.10.1 – 2026-12-10
 
 ### Behoben

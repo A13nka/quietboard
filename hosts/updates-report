@@ -12,7 +12,10 @@ HOST=${STATUS_HOST:-$(hostname -s)}
 case ${QB_REMOTE_UPDATE:-no} in security|all) r_upd=$QB_REMOTE_UPDATE ;; *) r_upd=no ;; esac
 r_boot=false; [ "${QB_REMOTE_REBOOT:-no}" = yes ] && r_boot=true
 r_dock=false; [ "${QB_REMOTE_DOCKER:-no}" = yes ] && r_dock=true
-REMOTE="{\"update\":\"$r_upd\",\"reboot\":$r_boot,\"docker\":$r_dock}"
+r_scr=false; [ "${QB_REMOTE_SCRIPTS:-no}" = yes ] && r_scr=true
+REMOTE="{\"update\":\"$r_upd\",\"reboot\":$r_boot,\"docker\":$r_dock,\"scripts\":$r_scr}"
+# Version der QuietBoard-Skripte auf diesem Host (leer = unbekannt); die App zeigt, wo eine neuere bereitliegt
+SCRIPTS=$(sed -n 's/^version \([0-9][0-9.]*\)$/\1/p' "${QB_REMOTE_SHARE:-/usr/local/share/quietboard}/scripts.manifest" 2>/dev/null | head -n 1)
 
 post() { # <json>
   curl -fsS -m 20 --retry 6 --retry-delay 10 --retry-max-time 120 --retry-connrefused -o /dev/null \
@@ -55,7 +58,7 @@ else
   [ -f /var/run/reboot-required ] && reboot=true
   newest=$(find /boot -maxdepth 1 -name 'vmlinuz-*' 2>/dev/null | sed 's|^/boot/vmlinuz-||' | sort -V | tail -1)
   [ -n "$newest" ] && [ "$newest" != "$(uname -r)" ] && reboot=true
-  post "{\"host\":\"$HOST\",\"kind\":\"apt\",\"reboot\":$reboot,\"remote\":$REMOTE,\"items\":[${items}]}" || { echo "Meldung apt fehlgeschlagen" >&2; rc=1; }
+  post "{\"host\":\"$HOST\",\"kind\":\"apt\",\"reboot\":$reboot,\"remote\":$REMOTE,\"scripts\":\"$SCRIPTS\",\"items\":[${items}]}" || { echo "Meldung apt fehlgeschlagen" >&2; rc=1; }
 fi
 
 # ---- Mailcow-Release (nur wenn MAILCOW_DIR gesetzt)

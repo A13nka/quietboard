@@ -313,10 +313,11 @@ def test_garbage_job_is_ignored(tmp_path, server):
 @pytest.mark.parametrize(
     ("conf", "want"),
     [
-        ({}, {"update": "no", "reboot": False, "docker": False}),
-        ({"QB_REMOTE_UPDATE": "all", "QB_REMOTE_REBOOT": "yes"}, {"update": "all", "reboot": True, "docker": False}),
-        ({"QB_REMOTE_UPDATE": "all", "QB_REMOTE_DOCKER": "yes"}, {"update": "all", "reboot": False, "docker": True}),
-        ({"QB_REMOTE_UPDATE": "irgendwas"}, {"update": "no", "reboot": False, "docker": False}),
+        ({}, {"update": "no", "reboot": False, "docker": False, "scripts": False}),
+        ({"QB_REMOTE_UPDATE": "all", "QB_REMOTE_REBOOT": "yes"}, {"update": "all", "reboot": True, "docker": False, "scripts": False}),
+        ({"QB_REMOTE_UPDATE": "all", "QB_REMOTE_DOCKER": "yes"}, {"update": "all", "reboot": False, "docker": True, "scripts": False}),
+        ({"QB_REMOTE_SCRIPTS": "yes"}, {"update": "no", "reboot": False, "docker": False, "scripts": True}),
+        ({"QB_REMOTE_UPDATE": "irgendwas"}, {"update": "no", "reboot": False, "docker": False, "scripts": False}),
     ],
 )
 def test_updates_report_tells_app_the_permission(tmp_path, server, conf, want):
@@ -334,9 +335,10 @@ def test_updates_report_tells_app_the_permission(tmp_path, server, conf, want):
     conf_file.write_text("".join(f"{k}='{v}'\n" for k, v in cfg.items()))
     script = (ROOT / "hosts" / "updates-report").read_text().replace(". /etc/hc.conf", f". '{conf_file}'")
     (tmp_path / "ur").write_text(script)
-    env = {"PATH": f"{bin_}:/usr/bin:/bin", "CALLS": str(tmp_path / "calls")}
+    env = {"PATH": f"{bin_}:/usr/bin:/bin", "CALLS": str(tmp_path / "calls"), "QB_REMOTE_SHARE": str(tmp_path)}
+    (tmp_path / "scripts.manifest").write_text("# x\nversion 0.10.2\n")
     out = subprocess.run(["bash", str(tmp_path / "ur")], capture_output=True, text=True, env=env, timeout=60)
     assert out.returncode == 0, out.stderr
     body = json.loads([b for m, p, b in server["seen"] if m == "POST"][0])
-    assert body["remote"] == want and body["host"] == "web01"
+    assert body["remote"] == want and body["host"] == "web01" and body["scripts"] == "0.10.2"
     assert [i["pkg"] for i in body["items"] if i["security"]] == ["openssl"]

@@ -15,6 +15,7 @@
 #   QB_SECURITY_UPDATES=1|0      automatische Debian-Sicherheitsupdates (Standard 1; ohne Reboot, Docker ausgenommen)
 #   QB_REMOTE_UPDATE=no|security|all   Updates aus der App erlauben (Standard: unverändert, neu: no)
 #   QB_REMOTE_REBOOT=no|yes      Neustart auf Anforderung aus der App (Standard: unverändert, neu: no)
+#   QB_REMOTE_SCRIPTS=no|yes     Host-Skripte aus der App aktualisieren, nur signiert (Standard: unverändert, neu: no)
 #   QB_REMOTE_DOCKER=no|yes      Docker-Pakete bei „alle Updates“ mitnehmen (Standard: unverändert, neu: no)
 set -euo pipefail
 # Werte als Datei statt über die Kommandozeile (sudo env … wäre in der Prozessliste sichtbar)
@@ -98,6 +99,14 @@ echo "QuietBoard: binde $QB_HOST an (Agent: $QB_AGENT_MODE, Sicherheitsupdates: 
 
 echo "== hc, updates-report und qb-remote"
 install -m 0755 "$here/hc" "$here/updates-report" "$here/qb-remote" /usr/local/bin/
+# Version und Prüfschlüssel ablegen: Die App zeigt damit den Stand, und der Host kann spätere Fassungen prüfen. Passt das
+# Manifest nicht zu den Dateien (z. B. Entwicklungsstand), gilt die Version als unbekannt.
+share=/usr/local/share/quietboard
+mkdir -p "$share"; rm -f "$share/scripts.manifest"
+[ ! -s "$here/release-signers" ] || install -m 0644 "$here/release-signers" "$share/"
+if [ -s "$here/scripts.manifest" ] && (cd "$here" && grep -E '^[0-9a-f]{64}  ' scripts.manifest | sha256sum -c --status); then
+  install -m 0644 "$here/scripts.manifest" "$share/"
+fi
 # Nur die eigenen Schlüssel setzen; andere Zeilen (z. B. MAILCOW_DIR) bleiben erhalten
 sq() { local q="'\\''"; printf "'%s'" "${1//\'/$q}"; }
 set_conf() { # <datei> <schlüssel> <wert>
@@ -128,6 +137,11 @@ case ${QB_REMOTE_DOCKER:-} in
   no|yes) set_conf /etc/hc.conf QB_REMOTE_DOCKER "$QB_REMOTE_DOCKER" ;;
   *) echo "QB_REMOTE_DOCKER: no oder yes" >&2; exit 1 ;;
 esac
+case ${QB_REMOTE_SCRIPTS:-} in
+  '') ;;
+  no|yes) set_conf /etc/hc.conf QB_REMOTE_SCRIPTS "$QB_REMOTE_SCRIPTS" ;;
+  *) echo "QB_REMOTE_SCRIPTS: no oder yes" >&2; exit 1 ;;
+esac
 install -m 0644 "$here/updates-report.service" "$here/updates-report.timer" "$here/qb-remote.service" "$here/qb-remote.timer" \
   /etc/systemd/system/
 cat > /etc/apt/apt.conf.d/99updates-report <<'EOF'
@@ -136,7 +150,7 @@ DPkg::Post-Invoke { "systemctl start --no-block updates-report.service 2>/dev/nu
 EOF
 systemctl daemon-reload
 systemctl enable --now updates-report.timer >/dev/null
-# fragt nur nach, wenn QB_REMOTE_UPDATE/QB_REMOTE_REBOOT freigegeben sind – sonst endet jeder Lauf sofort
+# fragt nur nach, wenn etwas freigegeben ist (QB_REMOTE_*) – sonst endet jeder Lauf sofort
 systemctl enable --now qb-remote.timer >/dev/null
 
 if [ "$QB_SECURITY_UPDATES" = 1 ]; then

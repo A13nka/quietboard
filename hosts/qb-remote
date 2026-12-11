@@ -2,21 +2,25 @@
 # qb-remote – holt Update-Anforderungen aus QuietBoard ab und führt sie aus (Timer qb-remote.timer, alle 5 min).
 #
 # Die App schickt keine Befehle: Dieses Skript fragt mit dem eigenen Melde-Token des Hosts nach, ob etwas ansteht,
-# und kennt nur drei fest eingebaute Aktionen. Was erlaubt ist, steht allein hier in /etc/hc.conf:
+# und kennt nur vier fest eingebaute Aktionen. Was erlaubt ist, steht allein hier in /etc/hc.conf:
 #
 #   QB_REMOTE_UPDATE=no|security|all   Standard no: fragt gar nicht erst nach
 #   QB_REMOTE_REBOOT=no|yes            Neustart auf Anforderung (Standard no)
 #   QB_REMOTE_DOCKER=no|yes            Docker-Pakete bei "all" mitnehmen – startet alle Container neu (Standard no)
+#   QB_REMOTE_SCRIPTS=no|yes           diese Skripte selbst aktualisieren, nur mit gültiger Signatur (Standard no)
 #
 # Aktionen:
 #   security  genau die Pakete, die updates-report als Security meldet (apt-get install --only-upgrade)
 #   all       apt-get dist-upgrade (Docker-Pakete dabei auf hold, außer QB_REMOTE_DOCKER=yes)
 #   reboot    Ergebnis melden, dann shutdown -r +1
+#   scripts   hc, updates-report und qb-remote von QuietBoard holen. Getauscht wird nur, wenn die Signatur des Maintainers
+#             zum Schlüssel auf diesem Host passt ($SHARE/release-signers) und die Version nicht älter ist. QuietBoard
+#             selbst kann also keinen eigenen Code unterschieben.
 #
 # Protokoll: /var/log/quietboard-remote.log. Aufruf von Hand (als root):
 #   qb-remote            prüft einmal (nach jedem Neustart schickt der erste Lauf außerdem einen frischen Update-Bericht)
 #   qb-remote --status   Freigabe und letzte Läufe
-#   qb-remote --allow security|all|no, --[no-]reboot, --[no-]docker   Freigabe in /etc/hc.conf ändern und der App melden
+#   qb-remote --allow security|all|no, --[no-]reboot, --[no-]docker, --[no-]scripts   Freigabe in /etc/hc.conf ändern und der App melden
 #   qb-remote --help     alle Befehle
 # (bewusst ohne bash-4-Eigenheiten, damit die Tests auch mit älterem bash laufen)
 set -uo pipefail
@@ -27,6 +31,9 @@ CONF=${QB_CONF:-/etc/hc.conf}
 LOG=${QB_REMOTE_LOG:-/var/log/quietboard-remote.log}
 STATE=${QB_REMOTE_STATE:-/var/lib/quietboard-remote}
 RUNDIR=${QB_REMOTE_RUN:-/run}   # tmpfs: nach einem Neustart leer
+SHARE=${QB_REMOTE_SHARE:-/usr/local/share/quietboard}   # Version (scripts.manifest) und Prüfschlüssel (release-signers)
+BIN=${QB_REMOTE_BIN:-/usr/local/bin}
+UNITS=${QB_REMOTE_UNITS:-/etc/systemd/system}
 DOCKER_PKGS=(docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin docker-ce-rootless-extras)
 
 usage() {
@@ -39,15 +46,18 @@ qb-remote – Updates und Neustart aus QuietBoard. Was die App auf diesem Host d
   qb-remote --reboot           Neustart aus der App erlauben (zurück: --no-reboot)
   qb-remote --docker           Docker-Pakete bei „alle Updates“ mitnehmen, dabei starten alle Container neu
                                (zurück: --no-docker)
+  qb-remote --scripts          QuietBoard-Skripte auf diesem Host aus der App aktualisieren, nur mit gültiger
+                               Signatur (zurück: --no-scripts)
 
 Das lässt sich kombinieren: qb-remote --allow all --reboot --docker
 
   qb-remote --status           zeigt, was erlaubt ist, und die letzten Läufe
+  qb-remote --version          Version der QuietBoard-Skripte auf diesem Host
   qb-remote                    fragt einmal nach, ob etwas ansteht (macht sonst der Timer alle 5 min)
 EOF
 }
 bad_usage() { echo "qb-remote: $1" >&2; echo >&2; usage >&2; exit 2; }
-show_perm() { # <updates> <neustart> <docker>
+show_perm() { # <updates> <neustart> <docker> <skripte>
   case $1 in
     all) echo "Updates aus der App:  alle" ;;
     security) echo "Updates aus der App:  nur Sicherheitsupdates" ;;
@@ -57,7 +67,9 @@ show_perm() { # <updates> <neustart> <docker>
   if [ "$3" != yes ]; then echo "Docker-Pakete:        bleiben unverändert (mitnehmen: qb-remote --docker)"
   elif [ "$1" = all ]; then echo "Docker-Pakete:        werden mit aktualisiert, dabei starten alle Container neu"
   else echo "Docker-Pakete:        erlaubt, wirkt aber erst mit: qb-remote --allow all"; fi
+  if [ "$4" = yes ]; then echo "Host-Skripte:         Update aus der App erlaubt"; else echo "Host-Skripte:         Update aus der App nicht erlaubt (erlauben: qb-remote --scripts)"; fi
 }
+man_version() { sed -n 's/^version \([0-9][0-9.]*\)$/\1/p' "$1" 2>/dev/null | head -n 1; }
 set_conf() { # <schlüssel> <wert> – nur diese Zeile ändern; Rechte und Besitzer der Datei bleiben
   local tmp; tmp=$(mktemp)   # mktemp legt mit 600 an: in der Datei stehen Tokens
   grep -v "^$1=" "$CONF" > "$tmp" || [ $? = 1 ] || { rm -f "$tmp"; echo "qb-remote: $CONF nicht lesbar" >&2; exit 1; }
@@ -65,7 +77,7 @@ set_conf() { # <schlüssel> <wert> – nur diese Zeile ändern; Rechte und Besit
   cat "$tmp" > "$CONF" || { rm -f "$tmp"; echo "qb-remote: $CONF nicht beschreibbar – als root ausführen" >&2; exit 1; }
   rm -f "$tmp"
 }
-show=0 new_update="" new_reboot="" new_docker=""
+show=0 selftest=0 new_update="" new_reboot="" new_docker="" new_scripts=""
 while [ $# -gt 0 ]; do
   case $1 in
     --allow)
@@ -79,6 +91,10 @@ while [ $# -gt 0 ]; do
     --no-reboot) new_reboot=no ;;
     --docker) new_docker=yes ;;
     --no-docker) new_docker=no ;;
+    --scripts) new_scripts=yes ;;
+    --no-scripts) new_scripts=no ;;
+    --selftest) selftest=1 ;;   # prüft nach einem Skript-Update die neue Fassung: Konfiguration, Token, Server
+    --version) v=$(man_version "$SHARE/scripts.manifest"); echo "${v:-unbekannt}"; exit 0 ;;
     --status) show=1 ;;
     -h|--help) usage; exit 0 ;;
     *) bad_usage "unbekannte Angabe: $1" ;;
@@ -86,26 +102,28 @@ while [ $# -gt 0 ]; do
   shift
 done
 [ -r "$CONF" ] || { echo "qb-remote: $CONF fehlt oder ist nicht lesbar – als root ausführen" >&2; exit 1; }
-if [ -n "$new_update$new_reboot$new_docker" ]; then
+if [ -n "$new_update$new_reboot$new_docker$new_scripts" ]; then
   [ -w "$CONF" ] || { echo "qb-remote: $CONF nicht beschreibbar – als root ausführen" >&2; exit 1; }
   [ -z "$new_update" ] || set_conf QB_REMOTE_UPDATE "$new_update"
   [ -z "$new_reboot" ] || set_conf QB_REMOTE_REBOOT "$new_reboot"
   [ -z "$new_docker" ] || set_conf QB_REMOTE_DOCKER "$new_docker"
+  [ -z "$new_scripts" ] || set_conf QB_REMOTE_SCRIPTS "$new_scripts"
 fi
 
 # shellcheck disable=SC1090
 . "$CONF"
-UPDATE=${QB_REMOTE_UPDATE:-no} REBOOT=${QB_REMOTE_REBOOT:-no} DOCKER=${QB_REMOTE_DOCKER:-no}
+UPDATE=${QB_REMOTE_UPDATE:-no} REBOOT=${QB_REMOTE_REBOOT:-no} DOCKER=${QB_REMOTE_DOCKER:-no} SCRIPTS=${QB_REMOTE_SCRIPTS:-no}
 case $UPDATE in no|security|all) ;; *) echo "qb-remote: QB_REMOTE_UPDATE=$UPDATE ungültig (no|security|all)" >&2; exit 2 ;; esac
 
-if [ -n "$new_update$new_reboot$new_docker" ]; then
-  show_perm "$UPDATE" "$REBOOT" "$DOCKER"
+if [ -n "$new_update$new_reboot$new_docker$new_scripts" ]; then
+  show_perm "$UPDATE" "$REBOOT" "$DOCKER" "$SCRIPTS"
   updates-report || { echo "qb-remote: Bericht an die App fehlgeschlagen – später 'updates-report' ausführen" >&2; exit 1; }
   echo "Der App gemeldet."
   exit 0
 fi
 if [ "$show" = 1 ]; then
-  show_perm "$UPDATE" "$REBOOT" "$DOCKER"
+  show_perm "$UPDATE" "$REBOOT" "$DOCKER" "$SCRIPTS"
+  v=$(man_version "$SHARE/scripts.manifest"); echo "Skript-Version:       ${v:-unbekannt}"
   [ ! -f "$LOG" ] || { echo; echo "Letzte Läufe ($LOG):"; tail -n 5 "$LOG"; }
   exit 0
 fi
@@ -115,11 +133,11 @@ fi
 BOOTED=$RUNDIR/qb-remote-booted
 tries=$(cat "$BOOTED" 2>/dev/null || echo 0)
 case $tries in [0-3]) ;; *) tries=0 ;; esac
-if [ "$tries" -lt 3 ] && [ ! -f "$RUNDIR/qb-remote-rebooting" ] && command -v updates-report >/dev/null \
+if [ "$selftest" = 0 ] && [ "$tries" -lt 3 ] && [ ! -f "$RUNDIR/qb-remote-rebooting" ] && command -v updates-report >/dev/null \
   && echo $((tries + 1)) 2>/dev/null > "$BOOTED"; then
   updates-report >/dev/null 2>&1 && echo 3 > "$BOOTED"
 fi
-[ "$UPDATE" = no ] && [ "$REBOOT" != yes ] && exit 0   # nichts freigegeben: nicht nachfragen
+[ "$selftest" = 0 ] && [ "$UPDATE" = no ] && [ "$REBOOT" != yes ] && [ "$SCRIPTS" != yes ] && exit 0   # nichts freigegeben: nicht nachfragen
 
 : "${STATUS_INGEST_URL:?STATUS_INGEST_URL fehlt in $CONF}"
 : "${STATUS_INGEST_TOKEN:?STATUS_INGEST_TOKEN fehlt in $CONF}"
@@ -186,6 +204,72 @@ progress_loop() { # <id>
 progress_start() { : > "$PROGRESS"; progress_loop "$1" >/dev/null 2>&1 & ppid=$!; }
 progress_stop() { [ -z "$ppid" ] || { kill "$ppid" 2>/dev/null; wait "$ppid" 2>/dev/null; ppid=""; }; rm -f "$PROGRESS"; }
 
+if [ "$selftest" = 1 ]; then
+  for _ in 1 2 3; do
+    api GET /scripts/scripts.manifest 2>/dev/null; [ "$code" = 200 ] && exit 0
+    sleep "${QB_REMOTE_RETRY_S:-5}"
+  done
+  echo "qb-remote: Selbsttest fehlgeschlagen (HTTP $code)" >&2; exit 1
+fi
+
+# ---- Aktion scripts: erst alles holen und prüfen, dann tauschen, dann die neue Fassung testen, sonst zurück
+sha() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
+script_dest() { # <name> → Ziel. Steht bewusst hier fest und nicht im Manifest; Unbekanntes wird übersprungen
+  case $1 in
+    hc|updates-report|qb-remote) echo "$BIN/$1" ;;
+    qb-remote.service|qb-remote.timer) echo "$UNITS/$1" ;;
+    release-signers|scripts.manifest) echo "$SHARE/$1" ;;
+    *) return 1 ;;
+  esac
+}
+fetch() { # <name> <ziel>
+  api GET "/scripts/$1" 2>/dev/null && [ "$code" = 200 ] && cp "$RESP" "$2"
+}
+put() { # <quelle> <ziel> – in einem Schritt ersetzen: ein laufendes Skript liest seine alte Datei zu Ende
+  local mode=0755; case $2 in "$BIN"/*) ;; *) mode=0644 ;; esac
+  mkdir -p "$(dirname "$2")" && cp "$1" "$2.qb-neu" && chmod "$mode" "$2.qb-neu" && mv -f "$2.qb-neu" "$2"
+}
+units_reload() { command -v systemctl >/dev/null || return 0; systemctl daemon-reload; systemctl try-restart qb-remote.timer; }
+note=""
+update_scripts() { # 0 = getauscht; sonst steht der Grund in $note. Ausgabe landet im Protokoll
+  local new=$STATE/scripts-neu old=$STATE/scripts-alt signers=$SHARE/release-signers cur ver sum f d list=() ok=1
+  rm -rf "$new"; mkdir -p "$new"
+  command -v ssh-keygen >/dev/null || { note="ssh-keygen fehlt (Paket openssh-client)"; return 1; }
+  [ -s "$signers" ] || { note="Prüfschlüssel fehlt ($signers) – einmal upgrade-host.sh --apply ausführen"; return 1; }
+  for f in scripts.manifest scripts.manifest.sig; do
+    fetch "$f" "$new/$f" || { note="Skripte nicht geladen (HTTP $code)"; return 1; }
+  done
+  ssh-keygen -Y verify -f "$signers" -I quietboard-hosts -n quietboard-hosts -s "$new/scripts.manifest.sig" \
+    < "$new/scripts.manifest" >/dev/null 2>&1 || { note="Signatur ungültig – nichts geändert"; return 1; }
+  ver=$(man_version "$new/scripts.manifest"); cur=$(man_version "$SHARE/scripts.manifest")
+  [ -n "$ver" ] || { note="Manifest ohne Version – nichts geändert"; return 1; }
+  [ "$(printf '%s\n%s\n' "${cur:-0}" "$ver" | sort -V | tail -n 1)" = "$ver" ] \
+    || { note="Version $ver ist älter als die installierte ($cur) – nichts geändert"; return 1; }
+  while read -r sum f <&4; do
+    case $sum in ''|'#'*|version) continue ;; esac
+    script_dest "$f" >/dev/null || { echo "übersprungen: $f (hier unbekannt)"; continue; }
+    fetch "$f" "$new/$f" || { note="$f nicht geladen (HTTP $code) – nichts geändert"; return 1; }
+    [ "$(sha "$new/$f")" = "$sum" ] || { note="Prüfsumme von $f falsch – nichts geändert"; return 1; }
+    case $f in hc|updates-report|qb-remote) bash -n "$new/$f" || { note="$f: Syntaxfehler – nichts geändert"; return 1; } ;; esac
+    list+=("$f")
+  done 4< "$new/scripts.manifest"
+  [ ${#list[@]} -gt 0 ] || { note="Manifest ohne Dateien – nichts geändert"; return 1; }
+  list+=(scripts.manifest)
+  echo "Host-Skripte ${cur:-unbekannt} → $ver (Signatur gültig): ${list[*]}"
+  rm -rf "$old"; mkdir -p "$old"
+  for f in "${list[@]}"; do
+    d=$(script_dest "$f"); [ ! -e "$d" ] || cp -p "$d" "$old/$f" || { note="Sicherung nach $old fehlgeschlagen – nichts geändert"; return 1; }
+  done
+  for f in "${list[@]}"; do put "$new/$f" "$(script_dest "$f")" || { ok=0; break; }; done
+  units_reload
+  if [ "$ok" = 1 ] && "$BIN/qb-remote" --selftest; then rm -rf "$new"; return 0; fi
+  for f in "${list[@]}"; do
+    d=$(script_dest "$f"); if [ -e "$old/$f" ]; then put "$old/$f" "$d"; else rm -f "$d"; fi
+  done
+  units_reload
+  note="neue Fassung bestand den Selbsttest nicht – alte wiederhergestellt"; return 1
+}
+
 # Docker-Sperre eines abgebrochenen Laufs aufheben (nur Pakete, die wir selbst gesperrt haben)
 if [ -s "$STATE/held" ]; then
   xargs apt-mark unhold < "$STATE/held" >/dev/null 2>&1 && rm -f "$STATE/held"
@@ -208,9 +292,10 @@ case $action in
   security) [ "$UPDATE" = security ] || [ "$UPDATE" = all ] && allowed=1 ;;
   all) [ "$UPDATE" = all ] && allowed=1 ;;
   reboot) [ "$REBOOT" = yes ] && allowed=1 ;;
+  scripts) [ "$SCRIPTS" = yes ] && allowed=1 ;;
 esac
 if [ "$allowed" != 1 ]; then
-  note="nicht freigegeben (QB_REMOTE_UPDATE=$UPDATE, QB_REMOTE_REBOOT=$REBOOT)"
+  note="nicht freigegeben (QB_REMOTE_UPDATE=$UPDATE, QB_REMOTE_REBOOT=$REBOOT, QB_REMOTE_SCRIPTS=$SCRIPTS)"
   echo "$(now) $id $action abgelehnt: $note" >> "$LOG"
   result "$id" refused null "$note" /dev/null
   exit 0
@@ -270,9 +355,17 @@ case $action in
   reboot)
     echo "Neustart in 1 Minute." >> "$run"
     ;;
+  scripts)
+    if update_scripts >> "$run" 2>&1; then
+      # frischer Bericht mit der neuen Version, schon mit der neuen Fassung
+      "$BIN/updates-report" >> "$run" 2>&1 || echo "Bericht an die App fehlgeschlagen – folgt mit dem nächsten." >> "$run"
+    else
+      rc=1; echo "$note" >> "$run"
+    fi
+    ;;
 esac
 
-if [ -f /var/run/reboot-required ] && [ "$action" != reboot ]; then
+if [ -f /var/run/reboot-required ] && [ "$action" != reboot ] && [ "$action" != scripts ]; then
   echo "Hinweis: Neustart nötig (/var/run/reboot-required)." >> "$run"
 fi
 echo "== Ende, Exit $rc" >> "$run"
@@ -280,7 +373,7 @@ cat "$run" >> "$LOG"
 if [ "$rc" = 0 ]; then
   result "$id" "done" 0 "" "$run"
 else
-  result "$id" failed "$rc" "apt-get Exit $rc" "$run"
+  result "$id" failed "$rc" "${note:-apt-get Exit $rc}" "$run"
 fi
 if [ "$action" = reboot ]; then
   touch "$RUNDIR/qb-remote-rebooting" 2>/dev/null || true

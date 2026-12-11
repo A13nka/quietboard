@@ -55,6 +55,8 @@ Vor größeren Versionssprüngen: [Sicherung](backup.md) und [Changelog](https:/
 
 ## Hosts aktualisieren
 
+Ab v0.10.2 geht das in der App: **Updates → Host-Skripte** ([Doku](../hosts/remote-updates.md#host-skripte-aktualisieren)). Ohne Freigabe dafür:
+
 Den Befehl aus **System → Host hinzufügen** erneut ausführen – er ersetzt Agent, `hc` und Update-Bericht durch die aktuelle Fassung und lässt die Anmeldung beim Hub bestehen.
 
 ### Hosts von Hand (ohne Installer)

@@ -1,0 +1,2 @@
+# Öffentliche Schlüssel, mit denen Hosts signierte QuietBoard-Skripte prüfen (docs/hosts/remote-updates.md)
+quietboard-hosts namespaces="quietboard-hosts" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICO6t6E0+3XsVZILwFijHbhGXvspQJletp8PJUKk3GrU

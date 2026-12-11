@@ -16,6 +16,8 @@ cp compose.yaml .env.example install.sh LICENSE THIRD_PARTY_NOTICES.md CHANGELOG
 cp config/checks.example.yaml "dist/$name/config/"
 cp hosts/hc hosts/hc.conf.example hosts/updates-report hosts/updates-report.service hosts/updates-report.timer hosts/qb-remote hosts/qb-remote.service hosts/qb-remote.timer \
   hosts/unattended-security.sh hosts/install-host.sh hosts/upgrade-host.sh hosts/synology-setup.sh hosts/dsm-report hosts/beszel-agent.compose.yml "dist/$name/hosts/"
+# Signatur für „Host-Skripte aktualisieren“ (fehlt sie, kennt der Host danach seine Skript-Version nicht)
+for f in release-signers scripts.manifest scripts.manifest.sig; do [ ! -f "hosts/$f" ] || cp "hosts/$f" "dist/$name/hosts/"; done
 
 # Auf diese Version festlegen: Image-Tag in compose.yaml, Version und Download-Quelle in install.sh
 sed -i.bak "s#\${QB_VERSION:-latest}#\${QB_VERSION:-$v}#" "dist/$name/compose.yaml"
