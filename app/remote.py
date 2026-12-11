@@ -12,7 +12,7 @@ from __future__ import annotations
 import secrets
 import time
 
-ACTIONS = ("security", "all", "reboot")
+ACTIONS = ("security", "all", "reboot", "scripts")
 LEVELS = ("no", "security", "all")
 PENDING_TTL = 3600  # nicht abgeholt → verfällt (ein ausgeschalteter Host soll nicht Tage später loslegen)
 RUNNING_TTL = 3 * 3600  # läuft ohne Ergebnis → fehlgeschlagen
@@ -37,16 +37,16 @@ class RemoteError(Exception):
 
 
 def parse_perm(raw) -> dict:
-    """Freigabe aus dem Update-Bericht des Hosts: {"update": no|security|all, "reboot": bool, "docker": bool}."""
+    """Freigabe aus dem Update-Bericht des Hosts: {"update": no|security|all, "reboot": bool, "docker": bool, "scripts": bool}."""
     raw = raw if isinstance(raw, dict) else {}
     level = str(raw.get("update", "no")).strip().lower()
-    return {"update": level if level in LEVELS else "no", "reboot": raw.get("reboot") is True, "docker": raw.get("docker") is True}
+    return {"update": level if level in LEVELS else "no", **{k: raw.get(k) is True for k in ("reboot", "docker", "scripts")}}
 
 
 def allowed(perm: dict | None, action: str) -> bool:
     perm = parse_perm(perm)
-    if action == "reboot":
-        return perm["reboot"]
+    if action in ("reboot", "scripts"):
+        return perm[action]
     if action not in ACTIONS:
         return False
     return LEVELS.index(perm["update"]) >= LEVELS.index(action)

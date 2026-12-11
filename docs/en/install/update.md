@@ -54,6 +54,8 @@ Before bigger version jumps: make a [backup](backup.md) and read the [changelog]
 
 ## Updating hosts
 
+From v0.10.2 this works in the app: **Updates → Host scripts** ([docs](../hosts/remote-updates.md#updating-the-host-scripts)). Without permission for it:
+
 Run the command from **System → Add host** again – it replaces agent, `hc` and update report with the current version and keeps the registration at the hub.
 
 ### Hosts by hand (without the installer)

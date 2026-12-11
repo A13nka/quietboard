@@ -50,8 +50,8 @@ class TrustedProxies:
     """CIDRs werden direkt geprüft, Namen per DNS aufgelöst (30 s zwischengespeichert).
 
     Die Auflösung läuft im Hintergrund (Thread-Pool der Event-Loop): Eine Anfrage liest nur den Zwischenspeicher und
-    wartet nie auf DNS – sonst stünde bei gestörtem Upstream-DNS die ganze App. Einzige Ausnahme ist die allererste
-    Anfrage nach dem Start (`ready`)."""
+    wartet nie auf DNS – sonst stünde bei gestörtem Upstream-DNS die ganze App. Einzige Ausnahme sind Anfragen mit
+    Proxy-Angaben, bevor die erste Auflösung fertig ist (`ready`): Sie warten gemeinsam auf eine, höchstens TIMEOUT."""
 
     TTL = 30
     TIMEOUT = 5
@@ -92,7 +92,8 @@ class TrustedProxies:
     async def ready(self) -> None:
         """Nur bis zur ersten Auflösung warten (direkt nach dem Start), danach sofort zurück."""
         if self.names and self._cache[0] is None:
-            await self.update()
+            self._kick()  # läuft schon eine, gilt die – nicht je Anfrage eine eigene
+            await asyncio.wait({self._task}, timeout=self.TIMEOUT)
 
     def ips(self) -> set[str]:
         at, ips = self._cache
@@ -136,6 +137,9 @@ def _valid_ip(s: str) -> str:
         return ""
 
 
+FORWARD_HEADERS = {b"cf-connecting-ip", b"x-forwarded-for", b"x-forwarded-proto", b"x-forwarded-host"}
+
+
 class ShieldMiddleware:
     def __init__(self, app, trusted: TrustedProxies, cloudflare: TrustedProxies | None = None):
         self.app = app
@@ -147,15 +151,16 @@ class ShieldMiddleware:
     async def __call__(self, scope, receive, send):
         if scope["type"] not in ("http", "websocket"):
             return await self.app(scope, receive, send)
-        await self.trusted.ready()
-        if self.cloudflare:
-            await self.cloudflare.ready()
         headers = scope.get("headers") or []
         peer = (scope.get("client") or ("", 0))[0]
         scope["qb_peer"] = peer
         scope["qb_forwarded_host"] = ""
         scope["qb_untrusted_forward"] = False
-        if peer in self.trusted:
+        # Ohne Proxy-Angaben gibt es nichts zu glauben: Direkte Anfragen (LAN, Gesundheitsprüfung) warten nie auf DNS
+        forwarded = any(k in FORWARD_HEADERS for k, _ in headers)
+        if forwarded:
+            await asyncio.gather(*(p.ready() for p in (self.trusted, self.cloudflare) if p))
+        if forwarded and peer in self.trusted:
             # Cloudflare liefert die echte Adresse in CF-Connecting-IP; sonst der letzte Eintrag von X-Forwarded-For
             # (den hat der vertraute Proxy selbst angehängt – weiter links steht, was der Client behauptet).
             client = _valid_ip(_header(headers, b"cf-connecting-ip")) if self.cloudflare and peer in self.cloudflare else ""

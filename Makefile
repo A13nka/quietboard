@@ -61,6 +61,9 @@ dist:   ## Release-Dateien lokal bauen: make dist VERSION=0.1.0 (Paket, install.
 release: ## Release erstellen: make release VERSION=0.1.0 (Tag → Image vX.Y.Z, vX.Y, vX, latest)
 	scripts/release.sh $(VERSION)
 
+sign-hosts: ## Host-Skripte signieren, wenn sie sich geändert haben: make sign-hosts VERSION=0.10.2
+	scripts/sign-hosts.sh $(VERSION)
+
 screenshots: ## README-Screenshots aus dem laufenden Demo-Modus (make dev) neu erzeugen
 	node scripts/screenshots.mjs
 

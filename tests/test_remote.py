@@ -75,9 +75,9 @@ def test_permission_comes_only_from_the_host_itself(env):
     client.post("/api/ingest/updates", json={"host": "web01", "items": [], "remote": {"update": "all"}}, headers=LEGACY)
     assert "remote" not in main.flags["web01"]
     host_with_token(client, store, perm={"update": "all", "reboot": True})
-    assert main.flags["web01"]["remote"] == {"update": "all", "reboot": True, "docker": False}
+    assert main.flags["web01"]["remote"] == {"update": "all", "reboot": True, "docker": False, "scripts": False}
     host_with_token(client, store, "web02", perm={"update": "kaputt", "reboot": "ja"})
-    assert main.flags["web02"]["remote"] == {"update": "no", "reboot": False, "docker": False}
+    assert main.flags["web02"]["remote"] == {"update": "no", "reboot": False, "docker": False, "scripts": False}
 
 
 def test_request_needs_second_factor(env, caplog):

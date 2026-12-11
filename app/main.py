@@ -34,7 +34,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from starlette.background import BackgroundTask
 
-from . import alerts, auth, bootstrap, config, engines, i18n, mfa, push, remote, security
+from . import alerts, auth, bootstrap, config, engines, hostscripts, i18n, mfa, push, remote, security
 from . import jobs as jobs_mod
 from .i18n import tr
 from .sources import TAG_RE, _fingerprint, _ver, fetch_pbs, pbs_verify  # noqa: F401 (TAG_RE, _fingerprint: Altnamen)
@@ -50,6 +50,7 @@ TZ = ZoneInfo(E("TZ", "UTC"))
 DATA = Path(E("DATA_DIR", "/data"))
 STATIC = Path(__file__).parent / "static"
 HOSTS_DIR = Path(E("HOSTS_DIR", str(Path(__file__).resolve().parents[1] / "hosts")))
+HOST_SCRIPTS = hostscripts.load(HOSTS_DIR)  # signierte Host-Skripte in diesem Image, None im Entwicklungsstand
 POLL = int(E("POLL_SECONDS", "60"))
 
 HC_URL = E("HC_URL", "http://healthchecks:8000").rstrip("/")
@@ -1410,6 +1411,7 @@ async def api_state(request: Request, fresh: int = 0):
         "updates": sorted(updates.values(), key=lambda u: (u["kind"], u["host"])),
         "host_updates": host_updates(),
         "remote": remote_overview(),
+        "host_scripts": host_scripts_info(),
         "events": events[:40],
         "errors": state["errors"],
         "links": engine_links(request),
@@ -1515,7 +1517,7 @@ async def install_host_script(request: Request):
         *(f"{k}=${{{k}:-{_sh_quote(v)}}}; export {k}" for k, v in values.items()),
         "QB_FILES=$(mktemp -d); trap 'rm -rf \"$QB_FILES\"' EXIT",
     ]
-    for name in HOST_FILES:
+    for name in (*HOST_FILES, *(n for n in (hostscripts.SIGNERS, hostscripts.MANIFEST) if (HOSTS_DIR / n).is_file())):
         data = base64.b64encode((HOSTS_DIR / name).read_bytes()).decode()
         lines += [f"base64 -d > \"$QB_FILES/{name}\" <<'QB_EOF'", *(data[i : i + 76] for i in range(0, len(data), 76)), "QB_EOF"]
     lines += [
@@ -1682,6 +1684,7 @@ async def ingest_updates(request: Request):
         # Freigabe für Updates aus der App (QB_REMOTE_* in /etc/hc.conf). Nur der Host selbst kann sie melden; die App
         # zeigt danach die passenden Knöpfe. Ausführen prüft der Host trotzdem noch einmal selbst.
         f["remote"] = remote.parse_perm(b["remote"])
+        f["scripts"] = hostscripts.clean(b.get("scripts"))
     _save("flags.json", flags)
     if not DEMO and host not in {h["name"] for h in state["hosts"]}:
         # Neuer Host (erster Bericht direkt nach der Installation): gleich nachsehen, ob sein Agent schon da ist
@@ -3183,7 +3186,7 @@ async def mfa_delete(fid: int, request: Request):
 
 
 # ---------------------------------------------------------------- Updates aus der App (v0.10)
-ACTION_LABEL = {"security": "Sicherheitsupdates", "all": "alle Updates", "reboot": "Neustart"}
+ACTION_LABEL = {"security": "Sicherheitsupdates", "all": "alle Updates", "reboot": "Neustart", "scripts": "Host-Skripte"}
 
 
 def _remote_call(fn, *args, **kw):
@@ -3204,8 +3207,22 @@ def remote_overview() -> dict:
                 "perm": remote.parse_perm(perm) if perm else None,
                 "last": latest.get(name),
                 "polled": REMOTE.polled.get(name),
+                "scripts": (flags.get(name) or {}).get("scripts", ""),
+                "scripts_old": bool(perm) and scripts_old(name),
             }
     return out
+
+
+def scripts_old(host: str) -> bool:
+    """Bringt dieses Image neuere signierte Host-Skripte mit, als der Host zuletzt gemeldet hat?"""
+    return bool(HOST_SCRIPTS) and hostscripts.older((flags.get(host) or {}).get("scripts", ""), HOST_SCRIPTS["version"])
+
+
+def host_scripts_info() -> dict | None:
+    """Version in diesem Image; package = Release, aus dem Hosts das Paket einmal von Hand laden können."""
+    if not HOST_SCRIPTS:
+        return None
+    return {"version": HOST_SCRIPTS["version"], "package": APP_VERSION if re.fullmatch(r"v\d+\.\d+\.\d+", APP_VERSION) else None}
 
 
 async def remote_expire() -> None:
@@ -3241,18 +3258,20 @@ async def remote_get(jid: str, request: Request):
 
 @app.post("/api/hosts/{name}/remote")
 async def remote_request(name: str, request: Request):
-    """Body: {action: security|all|reboot, grant}. Nur Admins, nur mit Bestätigung durch einen zweiten Faktor."""
+    """Body: {action: security|all|reboot|scripts, grant}. Nur Admins, nur mit Bestätigung durch einen zweiten Faktor."""
     user = require_admin(request)
     owner = _owner(request)
     b = await _body(request)
     action = str(b.get("action") or "")
     if action not in remote.ACTIONS:
-        raise HTTPException(400, "action muss security, all oder reboot sein")
+        raise HTTPException(400, "action muss security, all, reboot oder scripts sein")
     if not HOST_RE.fullmatch(name):
         raise HTTPException(400, "Ungültiger Hostname")
     perm = (flags.get(name) or {}).get("remote")
     if not remote.allowed(perm, action):
-        raise UserError(400, "{host} erlaubt das nicht (QB_REMOTE_UPDATE / QB_REMOTE_REBOOT in /etc/hc.conf)", host=name)
+        raise UserError(400, "{host} erlaubt das nicht (Freigabe in /etc/hc.conf: qb-remote --status)", host=name)
+    if action == "scripts" and not HOST_SCRIPTS:
+        raise HTTPException(409, "Dieses Image enthält keine signierten Host-Skripte")
     if REMOTE.open_for(name):
         raise UserError(409, "Für {host} ist schon eine Anforderung offen", host=name)
     _mfa_call(MFA.use_grant, str(b.get("grant") or ""), owner)
@@ -3261,6 +3280,27 @@ async def remote_request(name: str, request: Request):
     add_event("fernupdate", text, tr("von {who} – der Host holt die Anforderung innerhalb von 5 min ab", who=j["requested_by"]), "info")
     log.info("Fernupdate angefordert: %s %s von %s (%s)", name, action, j["requested_by"], j["id"])
     return JSONResponse(j, background=_later(f"🛠 {text}\n{tr('von {who}', who=j['requested_by'])}", url="/#up"))
+
+
+@app.post("/api/remote/scripts")
+async def remote_scripts_all(request: Request):
+    """Body: {grant}. Host-Skripte auf allen Hosts mit alter Fassung aktualisieren, die es erlauben – eine Bestätigung."""
+    user = require_admin(request)
+    owner = _owner(request)
+    b = await _body(request)
+    if not HOST_SCRIPTS:
+        raise HTTPException(409, "Dieses Image enthält keine signierten Host-Skripte")
+    names = [n for n in sorted(flags) if remote.allowed(flags[n].get("remote"), "scripts") and scripts_old(n) and not REMOTE.open_for(n)]
+    if not names:
+        raise HTTPException(409, "Kein Host mit älteren Skripten, der das erlaubt")
+    _mfa_call(MFA.use_grant, str(b.get("grant") or ""), owner)
+    who = user.get("email") or owner
+    for n in names:
+        _remote_call(REMOTE.create, n, "scripts", who)
+    text = tr("{what} für {host} angefordert", what=tr(ACTION_LABEL["scripts"]), host=", ".join(names))
+    add_event("fernupdate", text, tr("von {who} – der Host holt die Anforderung innerhalb von 5 min ab", who=who), "info")
+    log.info("Host-Skripte angefordert: %s von %s", ", ".join(names), who)
+    return JSONResponse({"hosts": names}, background=_later(f"🛠 {text}\n{tr('von {who}', who=who)}", url="/#up"))
 
 
 @app.post("/api/remote/{jid}/cancel")
@@ -3288,6 +3328,15 @@ async def remote_next(request: Request):
     if not j:
         return Response(status_code=204)
     return j
+
+
+@app.get("/api/ingest/remote/scripts/{name}")
+async def remote_scripts_file(name: str, request: Request):
+    """Signierte Host-Skripte für qb-remote. Öffentlicher Inhalt; der Host prüft die Signatur selbst."""
+    _host_only(request)
+    if not HOST_SCRIPTS or name not in HOST_SCRIPTS["files"]:
+        raise HTTPException(404, "Datei nicht gefunden")
+    return Response((HOSTS_DIR / name).read_bytes(), media_type="application/octet-stream")
 
 
 @app.post("/api/ingest/remote/{jid}/start")

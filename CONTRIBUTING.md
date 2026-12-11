@@ -29,3 +29,5 @@ Guidelines:
 ## Releases
 
 Maintainers run `make release VERSION=X.Y.Z` on an up-to-date `main` with green CI. This updates `CHANGELOG.md`, tags `vX.Y.Z` and triggers images (`vX.Y.Z`, `vX.Y`, `vX`, `latest`) and the GitHub release with install bundle, SBOM and checksums.
+
+If `hc`, `updates-report`, `qb-remote` or its systemd units changed, the maintainer signs them first: `make sign-hosts VERSION=X.Y.Z` (private key on the maintainer's machine only). `make release` refuses to run otherwise. Do not touch `hosts/scripts.manifest*` in pull requests.

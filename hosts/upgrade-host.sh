@@ -15,6 +15,7 @@
 #                 QB_INSTALL_TOKEN (Installer-Token aus der App) oder, solange erlaubt, das bisherige gemeinsame Token
 #   --remote=no|security|all   Updates aus der App freigeben (QB_REMOTE_UPDATE, ab Server v0.10; Standard: unverändert)
 #   --remote-reboot            zusätzlich Neustart auf Anforderung erlauben (QB_REMOTE_REBOOT=yes)
+#   --remote-scripts           diese Skripte künftig aus der App aktualisieren, nur signiert (QB_REMOTE_SCRIPTS=yes)
 #   --remote-docker            bei "alle Updates" auch Docker-Pakete (QB_REMOTE_DOCKER=yes; startet alle Container neu)
 # Fehlt HC_PING_BASE oder STATUS_INGEST_URL in /etc/hc.conf (ältere Skripte hatten dafür einen eingebauten Standard),
 # die Werte mitgeben:
@@ -32,8 +33,9 @@ pkg=$here   # das entpackte Paket selbst (z. B. /root/quietboard-vX/) nicht nach
 FILES=(hc updates-report qb-remote)
 UNITS=(qb-remote.service qb-remote.timer)
 SYSTEMD=$ROOT/etc/systemd/system
+SHARE=$ROOT/usr/local/share/quietboard
 
-mode=check fix_stdin=0 report=1 register=0 remote="" remote_reboot=0 remote_docker=0
+mode=check fix_stdin=0 report=1 register=0 remote="" remote_reboot=0 remote_docker=0 remote_scripts=0
 for a in "$@"; do
   case $a in
     --apply) mode=apply ;;
@@ -45,7 +47,8 @@ for a in "$@"; do
     --remote=*) echo "--remote: no, security oder all" >&2; exit 2 ;;
     --remote-reboot) remote_reboot=1 ;;
     --remote-docker) remote_docker=1 ;;
-    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
+    --remote-scripts) remote_scripts=1 ;;
+    -h|--help) sed -n '2,23p' "$0"; exit 0 ;;
     *) echo "Unbekannte Option: $a" >&2; exit 2 ;;
   esac
 done
@@ -73,6 +76,7 @@ pipe_files() {
 
 if [ "$mode" = rollback ]; then
   n=0
+  rm -f "$SHARE/scripts.manifest"   # die alten Fassungen haben keine bekannte Version
   for f in "${FILES[@]}"; do
     if [ -e "$BIN/$f$BAK" ]; then mv "$BIN/$f$BAK" "$BIN/$f"; say "zurück: $BIN/$f"; n=$((n + 1)); fi
   done
@@ -128,17 +132,18 @@ has_key STATUS_HOST || say "  Hinweis: STATUS_HOST fehlt – der Host meldet sic
 if grep -qE "^STATUS_INGEST_TOKEN=['\"]?qbh_" "$CONF"; then say "  Melde-Token: eigenes für diesen Host"
 else say "  Melde-Token: gemeinsames (eigenes holen mit --register, ab Server v0.9)"; fi
 # shellcheck disable=SC1090
-cur=$( . "$CONF"; printf '%s %s %s' "${QB_REMOTE_UPDATE:-no}" "${QB_REMOTE_REBOOT:-no}" "${QB_REMOTE_DOCKER:-no}")
-read -r cur_upd cur_boot cur_dock <<<"$cur"
-new_upd=${remote:-$cur_upd} new_boot=$cur_boot new_dock=$cur_dock
+cur=$( . "$CONF"; printf '%s %s %s %s' "${QB_REMOTE_UPDATE:-no}" "${QB_REMOTE_REBOOT:-no}" "${QB_REMOTE_DOCKER:-no}" "${QB_REMOTE_SCRIPTS:-no}")
+read -r cur_upd cur_boot cur_dock cur_scr <<<"$cur"
+new_upd=${remote:-$cur_upd} new_boot=$cur_boot new_dock=$cur_dock new_scr=$cur_scr
 [ "$remote_reboot" = 1 ] && new_boot=yes
 [ "$remote_docker" = 1 ] && new_dock=yes
-if [ "$new_upd $new_boot $new_dock" = "$cur" ]; then
-  say "  Updates aus der App: $cur_upd (Neustart: $cur_boot, Docker: $cur_dock)"
+[ "$remote_scripts" = 1 ] && new_scr=yes
+if [ "$new_upd $new_boot $new_dock $new_scr" = "$cur" ]; then
+  say "  Updates aus der App: $cur_upd (Neustart: $cur_boot, Docker: $cur_dock, Host-Skripte: $cur_scr)"
 else
-  say "  Updates aus der App: $cur_upd → $new_upd (Neustart: $cur_boot → $new_boot, Docker: $cur_dock → $new_dock)"
+  say "  Updates aus der App: $cur_upd → $new_upd (Neustart: $cur_boot → $new_boot, Docker: $cur_dock → $new_dock, Host-Skripte: $cur_scr → $new_scr)"
 fi
-if [ "$new_upd" != no ] && ! grep -qE "^STATUS_INGEST_TOKEN=['\"]?qbh_" "$CONF" && [ "$register" != 1 ]; then
+if { [ "$new_upd" != no ] || [ "$new_scr" = yes ]; } && ! grep -qE "^STATUS_INGEST_TOKEN=['\"]?qbh_" "$CONF" && [ "$register" != 1 ]; then
   say "  Hinweis: Updates aus der App brauchen das eigene Melde-Token – --register mitgeben"
 fi
 
@@ -177,13 +182,21 @@ mkdir -p "$SYSTEMD"
 [ -e "$SYSTEMD/qb-remote.timer" ] || touch "$SYSTEMD/qb-remote.timer$BAK-neu"   # Merker für --rollback
 for f in "${UNITS[@]}"; do install -m 0644 "$here/$f" "$SYSTEMD/$f"; done
 say "  $SYSTEMD/qb-remote.{service,timer}"
+# Version und Prüfschlüssel ablegen: Die App zeigt damit den Stand, und der Host kann spätere Fassungen prüfen. Passt das
+# Manifest nicht zu den Dateien (z. B. Entwicklungsstand), gilt die Version als unbekannt.
+mkdir -p "$SHARE"; rm -f "$SHARE/scripts.manifest"
+[ ! -s "$here/release-signers" ] || install -m 0644 "$here/release-signers" "$SHARE/"
+if [ -s "$here/scripts.manifest" ] && (cd "$here" && grep -E '^[0-9a-f]{64}  ' scripts.manifest \
+  | if command -v shasum >/dev/null; then shasum -a 256 -c --status; else sha256sum -c --status; fi); then
+  install -m 0644 "$here/scripts.manifest" "$SHARE/"; say "  Skript-Version $(sed -n 's/^version //p' "$SHARE/scripts.manifest")"
+fi
 setk() { # <schlüssel> <wert> – nur diesen Schlüssel in hc.conf ersetzen
   local t; t=$(mktemp); grep -v "^$1=" "$CONF" > "$t" || true
   printf '%s=%s\n' "$1" "$2" >> "$t"; cat "$t" > "$CONF"; rm -f "$t"
 }
-if [ "$new_upd $new_boot $new_dock" != "$cur" ]; then
-  setk QB_REMOTE_UPDATE "$new_upd"; setk QB_REMOTE_REBOOT "$new_boot"; setk QB_REMOTE_DOCKER "$new_dock"
-  say "  Updates aus der App: $new_upd (Neustart: $new_boot, Docker: $new_dock)"
+if [ "$new_upd $new_boot $new_dock $new_scr" != "$cur" ]; then
+  setk QB_REMOTE_UPDATE "$new_upd"; setk QB_REMOTE_REBOOT "$new_boot"; setk QB_REMOTE_DOCKER "$new_dock"; setk QB_REMOTE_SCRIPTS "$new_scr"
+  say "  Updates aus der App: $new_upd (Neustart: $new_boot, Docker: $new_dock, Host-Skripte: $new_scr)"
 fi
 if [ -z "$ROOT" ]; then
   systemctl daemon-reload

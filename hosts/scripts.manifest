@@ -1,0 +1,8 @@
+# QuietBoard Host-Skripte: Version und SHA-256, signiert in scripts.manifest.sig
+version 0.10.2
+ea005ee7a0f295e73b3ba2b7283501c7939ee69d12a189fc0bb2d8bcabc14a09  hc
+bf50d5b8fd65bd5b69f4405edb92c865e863d30c94c0e33dd79180f79ec231cb  qb-remote
+df953e9ba886f8d12bc764494c7b8bd73f282dd1352724f143ddd0199b962fc6  qb-remote.service
+fe7f4d0bd4f976a23eef28ec98f314283628c6129c6c5d99b1f5c57ab8c329e7  qb-remote.timer
+7f0d26a033428affb8c904bb71743686fa320b0de49ecf92e3e4cf01adac9dcd  release-signers
+b57dc3a10084ec30d28728a759c4f138251ae31915d4e95da184ef9915a146b1  updates-report
