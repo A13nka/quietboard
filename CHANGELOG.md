@@ -6,6 +6,8 @@ mit Quellcode, Installationspaket, `compose.yaml`, `env.example`, `install.sh`, 
 
 ## Unveröffentlicht
 
+## 0.10.2 – 2026-12-11
+
 ### Neu
 - **Host-Skripte aus der App aktualisieren** (Updates → Host-Skripte): Die App zeigt, welcher Host ältere QuietBoard-Skripte
   hat, und erneuert sie per Knopf, auch alle auf einmal, bestätigt mit dem zweiten Faktor. Der Host muss es erlauben
