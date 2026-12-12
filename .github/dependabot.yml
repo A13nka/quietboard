@@ -19,3 +19,7 @@ updates:
     schedule: { interval: weekly }
     groups:
       python: { patterns: ["*"] }
+    ignore:
+      # Version 6 ändert das Verhalten absichtlich; fest auf 5.5.5 auch in ci.yml und scripts/gen-notices.sh.
+      - dependency-name: pip-licenses
+        update-types: ["version-update:semver-major"]
