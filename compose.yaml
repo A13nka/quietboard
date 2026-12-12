@@ -87,7 +87,7 @@ services:
   # Optional: Signal-Versand (Profil signal). Nummer einmal verknüpfen – Doku Benachrichtigungen.
   signal-api:
     profiles: [signal]
-    image: bbernhard/signal-cli-rest-api:0.101
+    image: bbernhard/signal-cli-rest-api:0.102
     restart: unless-stopped
     environment:
       MODE: json-rpc
