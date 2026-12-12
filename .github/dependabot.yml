@@ -1,4 +1,5 @@
-# Hält die festgelegten Stände aktuell: Actions (auf Commit-Hashes), Basis-Image (Digest), Python-Pakete.
+# Hält die festgelegten Stände aktuell: Actions (auf Commit-Hashes), Basis-Image (Digest), Python-Pakete und die
+# Images der Dienste in compose.yaml (je Dienst ein eigener PR, weil jedes Update dort einzeln geprüft werden soll).
 # Nach einem pip-Update requirements.lock mit `make lock` neu erzeugen (der Test prüft, dass beide zusammenpassen).
 version: 2
 updates:
@@ -8,6 +9,9 @@ updates:
     groups:
       actions: { patterns: ["*"] }
   - package-ecosystem: docker
+    directory: /
+    schedule: { interval: weekly }
+  - package-ecosystem: docker-compose
     directory: /
     schedule: { interval: weekly }
   - package-ecosystem: pip

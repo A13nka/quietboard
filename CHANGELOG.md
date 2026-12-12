@@ -6,6 +6,10 @@ mit Quellcode, Installationspaket, `compose.yaml`, `env.example`, `install.sh`, 
 
 ## Unveröffentlicht
 
+### Abhängigkeiten
+- `cloudflared` (Profil `tunnel`) 2026.11.1 → 2026.12.0.
+- Dependabot schlägt jetzt auch Updates für die Images in `compose.yaml` vor (Healthchecks, Beszel, Signal, cloudflared).
+
 ## 0.10.3 – 2026-12-12
 
 ### Verbessert
