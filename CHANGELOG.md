@@ -9,6 +9,8 @@ mit Quellcode, Installationspaket, `compose.yaml`, `env.example`, `install.sh`, 
 ### Abhängigkeiten
 - `cloudflared` (Profil `tunnel`) 2026.11.1 → 2026.12.0.
 - Dependabot schlägt jetzt auch Updates für die Images in `compose.yaml` vor (Healthchecks, Beszel, Signal, cloudflared).
+- Signal-Dienst 0.101 → 0.102.
+- FastAPI 0.166.0, Uvicorn 0.56.0, HTTPX 0.29.0.
 
 ## 0.10.3 – 2026-12-12
 
