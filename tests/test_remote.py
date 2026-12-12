@@ -241,3 +241,17 @@ def test_passkey_origin_from_browser_behind_rewriting_proxy(env, caplog):
     assert opts["rp"]["id"] == "status.example.org"
     r = plain.post("/api/mfa/passkey", json={"credential": fa.create(opts), "name": "x", "grant": g}, headers=hdr)
     assert r.status_code == 200, r.text
+
+
+def test_second_passkey_over_the_api(env, caplog):
+    """Der Weg der Oberfläche: Freigabe schon bei options, mit der Antwort weiter."""
+    client, _, _ = env
+    fa = passkey(client, caplog)
+    ch = client.post("/api/mfa/challenge").json()
+    g = client.post("/api/mfa/confirm", json={"passkey": fa.get(ch["passkey"])}).json()["grant"]
+    opts = client.post("/api/mfa/passkey/options", json={"grant": g}).json()
+    second = FakeAuthenticator(opts["rp"]["id"], fa.origin)
+    r = client.post("/api/mfa/passkey", json={"credential": second.create(opts), "name": "USB-Stick", "grant": opts["grant"]})
+    assert r.status_code == 200, r.text
+    assert [f["name"] for f in client.get("/api/mfa").json()["factors"]] == ["iPhone", "USB-Stick"]
+    assert client.post("/api/mfa/passkey/options", json={"grant": "falsch"}).status_code == 400

@@ -71,6 +71,11 @@ alone cannot add its own factor. The app asks for it first, then shows the QR co
 docker compose logs status | grep "zweiten Faktor" | tail -1
 ```
 
+**Second passkey, e.g. a security key:** the app asks in two steps. First you confirm with a factor that **already
+exists** (the dialog names it). Only then do you register the new device. If that does not work right away, you can
+repeat it for 10 minutes. A security key (FIDO2) needs a PIN, set with the manufacturer's tool or in the browser. If your
+password manager steps in instead, choose "Use your device or hardware key" there.
+
 Adding more factors or removing one requires an existing factor. QuietBoard reports every change through your
 channels. After five failed attempts, confirmation is locked for 15 minutes.
 

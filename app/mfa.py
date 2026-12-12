@@ -33,6 +33,7 @@ TOTP_DIGITS = 6
 TOTP_WINDOW = 1  # ± Schritte (Uhrabweichung)
 CHALLENGE_TTL = 180  # Sekunden für Passkey-Abfrage bzw. TOTP-Einrichtung
 GRANT_TTL = 120
+REGISTER_TTL = 600  # so lange gilt die Bestätigung fürs Anlegen eines Passkeys (PIN am Schlüssel festlegen, neuer Versuch)
 ENROLL_CODE_TTL = 900
 ENROLL_CODE_TRIES = 10
 FAIL_WINDOW = 900
@@ -131,6 +132,7 @@ class _Grant:
     owner: str
     how: str  # "passkey" | "totp" | "code"
     expires: float
+    register_only: bool = False  # gilt nur noch zum Anlegen eines Passkeys
 
 
 @dataclass
@@ -211,12 +213,15 @@ class Mfa:
         return True
 
     # ---------------------------------------------------------- Passkey registrieren
-    def register_options(self, owner: str, origin: str, user_name: str, display: str = "") -> dict:
+    def register_options(self, owner: str, origin: str, user_name: str, display: str = "", grant: str = "") -> dict:
+        """Mit grant wird die Bestätigung gegen eine getauscht, die nur noch fürs Anlegen gilt, dafür 10 min und bis es
+        klappt (`grant` in der Antwort): Bricht man am Gerät ab, muss man nicht von vorn bestätigen."""
         import webauthn
         from webauthn.helpers import structs
 
         if not passkeys_possible(origin):
             raise MfaError("Passkeys gehen nur über HTTPS – stattdessen die Authenticator-App nutzen")
+        ticket = self._register_ticket(grant, owner) if grant else ""
         existing = self.store._q("SELECT cred_id FROM mfa_factors WHERE owner=? AND kind='passkey'", (owner,))
         opts = webauthn.generate_registration_options(
             rp_id=rp_from(origin),
@@ -232,12 +237,19 @@ class Mfa:
             timeout=CHALLENGE_TTL * 1000,
         )
         self._pending[(owner, "register")] = _Pending("register", time.time() + CHALLENGE_TTL, opts.challenge, origin)
-        return json.loads(webauthn.options_to_json(opts))
+        out = json.loads(webauthn.options_to_json(opts))
+        return {**out, "grant": ticket} if ticket else out
 
     def register_finish(self, owner: str, credential: dict, name: str, grant: str) -> dict:
         import webauthn
 
-        self._use_grant(grant, owner, allow_code=not self.has_factor(owner))
+        first = not self.has_factor(owner)
+        with self._lock:
+            g = self._grants.get(grant or "")
+        if not (g and g.register_only):  # gewöhnliche Freigabe: gilt für genau einen Versuch
+            self._use_grant(grant, owner, allow_code=first)
+        else:
+            self._check_grant(g, owner, allow_code=first)
         p = self._pending.pop((owner, "register"), None)
         if not p or p.expires < time.time():
             raise MfaError("Anfrage abgelaufen – bitte erneut versuchen")
@@ -251,6 +263,8 @@ class Mfa:
             )
         except Exception as exc:
             raise MfaError(f"Passkey nicht angenommen: {exc}") from None
+        if g and g.register_only:  # erst jetzt verbraucht, und nur einmal
+            self._use_grant(grant, owner, allow_code=first, register=True)
         return self._add(owner, "passkey", name, cred_id=b64u(v.credential_id), public_key=v.credential_public_key, sign_count=v.sign_count)
 
     # ---------------------------------------------------------- TOTP einrichten
@@ -283,9 +297,10 @@ class Mfa:
         import webauthn
         from webauthn.helpers import structs
 
-        rows = self.store._q("SELECT kind, cred_id FROM mfa_factors WHERE owner=?", (owner,))
+        rows = self.store._q("SELECT kind, name, cred_id FROM mfa_factors WHERE owner=? ORDER BY created", (owner,))
         creds = [r["cred_id"] for r in rows if r["kind"] == "passkey"]
         out = {"factors": bool(rows), "totp": any(r["kind"] == "totp" for r in rows), "passkey": None}
+        out["passkey_names"] = [r["name"] for r in rows if r["kind"] == "passkey"]  # damit klar ist, welcher gemeint ist
         if creds and passkeys_possible(origin):
             opts = webauthn.generate_authentication_options(
                 rp_id=rp_from(origin),
@@ -372,14 +387,33 @@ class Mfa:
             raise self._fail(owner, "Einrichtungscode falsch")
         return "code"
 
-    def _use_grant(self, grant: str, owner: str, *, allow_code: bool = False) -> str:
-        with self._lock:
-            g = self._grants.pop(grant or "", None)
+    @staticmethod
+    def _check_grant(g: _Grant | None, owner: str, *, allow_code: bool = False) -> _Grant:
         if not g or g.owner != owner or g.expires < time.time():
             raise MfaError("Bestätigung fehlt oder abgelaufen – bitte erneut bestätigen")
         if g.how == "code" and not allow_code:
             raise MfaError("Mit dem Einrichtungscode lässt sich nur der erste Faktor einrichten")
-        return g.how
+        return g
+
+    def _use_grant(self, grant: str, owner: str, *, allow_code: bool = False, register: bool = False) -> str:
+        with self._lock:
+            g = self._grants.pop(grant or "", None)
+        if g and g.register_only and not register:  # für nichts anderes als das Anlegen eines Passkeys
+            g = None
+        return self._check_grant(g, owner, allow_code=allow_code).how
+
+    def _register_ticket(self, grant: str, owner: str) -> str:
+        first = not self.has_factor(owner)
+        with self._lock:
+            g = self._grants.get(grant)
+        if g and g.register_only:  # neuer Versuch mit derselben Bestätigung
+            self._check_grant(g, owner, allow_code=first)
+            return grant
+        how = self._use_grant(grant, owner, allow_code=first)
+        ticket = secrets.token_urlsafe(24)
+        with self._lock:
+            self._grants[ticket] = _Grant(owner, how, time.time() + REGISTER_TTL, register_only=True)
+        return ticket
 
     def use_grant(self, grant: str, owner: str) -> str:
         """Freigabe für eine heikle Aktion einlösen (nur mit echtem Faktor, nicht mit dem Einrichtungscode)."""

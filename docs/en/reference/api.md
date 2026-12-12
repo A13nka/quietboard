@@ -49,7 +49,7 @@ Priorities in the API keep their German names: `kritisch` (critical), `normal`, 
 | `GET /api/system` | all | version, state of the engines |
 | `GET /api/mfa` · `POST /api/mfa/enroll-code` | all (not via API token) | own factors · setup code for the first factor into the log |
 | `POST /api/mfa/challenge` · `POST /api/mfa/confirm` | all (not via API token) | confirm: `{"passkey": …}`, `{"totp":"123456"}` or `{"code":"ABCD-EFGH"}` → `{"grant"}` (valid 2 min for exactly one action) |
-| `POST /api/mfa/passkey/options` · `POST /api/mfa/passkey` · `POST /api/mfa/totp/begin` · `POST /api/mfa/totp` · `POST /api/mfa/{id}/delete` | all (not via API token) | manage factors, each with `grant` (for TOTP at `begin` or when finishing) |
+| `POST /api/mfa/passkey/options` · `POST /api/mfa/passkey` · `POST /api/mfa/totp/begin` · `POST /api/mfa/totp` · `POST /api/mfa/{id}/delete` | all (not via API token) | manage factors, each with `grant` (for TOTP at `begin`, for a passkey at `options`, or when finishing). `options` with `grant` returns a new `grant`: valid for 10 min and only for creating one passkey |
 | `POST /api/hosts/{name}/remote` | admin (not via API token) | `{"action":"security\|all\|reboot\|scripts","grant"}` – update request |
 | `POST /api/remote/scripts` | admin (not via API token) | `{"grant"}` – update the host scripts on all hosts that allow it and have an old version |
 | `GET /api/remote` · `GET /api/remote/{id}` · `POST /api/remote/{id}/cancel` | all (log admin only) · admin · admin | requests and log · withdraw |

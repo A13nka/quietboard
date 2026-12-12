@@ -47,7 +47,7 @@ Alle Funktionen der Oberfläche laufen über diese API. Basis: `http://<server>:
 | `GET /api/system` | alle | Version, Zustand der Motoren |
 | `GET /api/mfa` · `POST /api/mfa/enroll-code` | alle (nicht per API-Token) | eigene Faktoren · Einrichtungscode für den ersten Faktor ins Log |
 | `POST /api/mfa/challenge` · `POST /api/mfa/confirm` | alle (nicht per API-Token) | Bestätigen: `{"passkey": …}`, `{"totp":"123456"}` oder `{"code":"ABCD-EFGH"}` → `{"grant"}` (gilt 2 min für genau eine Aktion) |
-| `POST /api/mfa/passkey/options` · `POST /api/mfa/passkey` · `POST /api/mfa/totp/begin` · `POST /api/mfa/totp` · `POST /api/mfa/{id}/delete` | alle (nicht per API-Token) | Faktoren verwalten, jeweils mit `grant` (bei TOTP schon bei `begin` oder erst beim Abschluss) |
+| `POST /api/mfa/passkey/options` · `POST /api/mfa/passkey` · `POST /api/mfa/totp/begin` · `POST /api/mfa/totp` · `POST /api/mfa/{id}/delete` | alle (nicht per API-Token) | Faktoren verwalten, jeweils mit `grant` (bei TOTP schon bei `begin`, beim Passkey schon bei `options`, oder erst beim Abschluss). `options` mit `grant` liefert ein neues `grant` zurück: gilt 10 min und nur zum Anlegen eines Passkeys |
 | `POST /api/hosts/{name}/remote` | Admin (nicht per API-Token) | `{"action":"security\|all\|reboot\|scripts","grant"}` – Update-Anforderung |
 | `POST /api/remote/scripts` | Admin (nicht per API-Token) | `{"grant"}` – Host-Skripte auf allen freigegebenen Hosts mit alter Fassung aktualisieren |
 | `GET /api/remote` · `GET /api/remote/{id}` · `POST /api/remote/{id}/cancel` | alle (Protokoll nur Admin) · Admin · Admin | Anforderungen und Protokoll · zurückziehen |

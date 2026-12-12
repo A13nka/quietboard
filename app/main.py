@@ -3146,8 +3146,17 @@ async def mfa_confirm(request: Request):
 
 @app.post("/api/mfa/passkey/options")
 async def mfa_passkey_options(request: Request):
+    """Body: {grant} – vorab bestätigen (so macht es die Oberfläche), sonst grant erst bei POST /api/mfa/passkey."""
     user = request.state.user or {}
-    return _mfa_call(MFA.register_options, _owner(request), _origin(request), user.get("email") or "admin", user.get("name") or "")
+    b = await _body(request) if _has_body(request) else {}
+    return _mfa_call(
+        MFA.register_options,
+        _owner(request),
+        _origin(request),
+        user.get("email") or "admin",
+        user.get("name") or "",
+        str(b.get("grant") or ""),
+    )
 
 
 @app.post("/api/mfa/passkey")
