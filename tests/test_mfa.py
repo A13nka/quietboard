@@ -176,6 +176,61 @@ def test_passkey_registration_requires_user_verification(m, caplog):
         m.register_finish(OWNER, fa.create(opts, uv=False), "x", grant)
 
 
+def test_second_passkey_confirmed_before_and_retryable(m, caplog, monkeypatch):
+    """Zweiter Passkey: erst mit dem vorhandenen bestätigen, dann anlegen. Bricht man am Gerät ab, gilt die Bestätigung
+    weiter – aber nur fürs Anlegen, nur für ein Konto, höchstens REGISTER_TTL und nur für einen Passkey."""
+    old = register_passkey(m, caplog)
+    ch = m.challenge(OWNER, ORIGIN)
+    assert ch["passkey_names"] == ["iPhone"]  # der Dialog nennt den vorhandenen
+    g = m.confirm(OWNER, passkey=old.get(ch["passkey"]))["grant"]
+    opts = m.register_options(OWNER, ORIGIN, "a", grant=g)
+    ticket = opts["grant"]
+    assert ticket != g and len(opts["excludeCredentials"]) == 1
+    with pytest.raises(mfa.MfaError, match="fehlt"):  # die Freigabe selbst ist damit verbraucht
+        m.use_grant(g, OWNER)
+
+    new = FakeAuthenticator("status.example.org", ORIGIN)
+    with pytest.raises(mfa.MfaError, match="nicht angenommen"):  # Gerät ohne PIN
+        m.register_finish(OWNER, new.create(opts, uv=False), "USB-Stick", ticket)
+    real = time.time
+    monkeypatch.setattr(mfa.time, "time", lambda: real() + mfa.GRANT_TTL + 60)  # PIN festlegen dauert
+    opts = m.register_options(OWNER, ORIGIN, "a", grant=ticket)
+    assert opts["grant"] == ticket
+    with pytest.raises(mfa.MfaError):
+        m.register_options("a:other@example.org", ORIGIN, "b", grant=ticket)
+    m.register_finish(OWNER, new.create(opts), "USB-Stick", ticket)
+    assert [f["name"] for f in m.factors(OWNER)] == ["iPhone", "USB-Stick"]
+    with pytest.raises(mfa.MfaError, match="fehlt"):  # ein Passkey je Bestätigung
+        m.register_options(OWNER, ORIGIN, "a", grant=ticket)
+    assert m.confirm(OWNER, passkey=new.get(m.challenge(OWNER, ORIGIN)["passkey"]))["how"] == "passkey"
+
+
+def test_register_ticket_is_no_grant_for_actions(m, caplog, monkeypatch):
+    fa = register_passkey(m, caplog)
+
+    def ticket():
+        g = m.confirm(OWNER, passkey=fa.get(m.challenge(OWNER, ORIGIN)["passkey"]))["grant"]
+        return m.register_options(OWNER, ORIGIN, "a", grant=g)["grant"]
+
+    with pytest.raises(mfa.MfaError, match="fehlt"):  # z. B. Updates auslösen oder einen Faktor entfernen
+        m.use_grant(ticket(), OWNER)
+    t = ticket()
+    real = time.time
+    monkeypatch.setattr(mfa.time, "time", lambda: real() + mfa.REGISTER_TTL + 1)
+    with pytest.raises(mfa.MfaError, match="abgelaufen"):
+        m.register_options(OWNER, ORIGIN, "a", grant=t)
+
+
+def test_setup_code_ticket_only_for_the_first_factor(m, caplog):
+    g = first_grant(m, caplog)
+    opts = m.register_options(OWNER, ORIGIN, "a", grant=g)
+    add_totp_directly = m._add(OWNER, "totp", "inzwischen", secret=mfa.new_totp_secret())
+    assert add_totp_directly["id"]
+    fa = FakeAuthenticator("status.example.org", ORIGIN)
+    with pytest.raises(mfa.MfaError, match="nur der erste Faktor"):
+        m.register_finish(OWNER, fa.create(opts), "x", opts["grant"])
+
+
 def test_passkeys_only_in_secure_context(m):
     assert mfa.passkeys_possible("https://status.example.org")
     assert mfa.passkeys_possible("http://localhost:8088")

@@ -299,14 +299,21 @@ async function pkGet(o){o.challenge=B64U.dec(o.challenge);(o.allowCredentials||[
 function dlg(html){let d=$('#dlg');if(!d){d=document.createElement('dialog');d.id='dlg';document.body.appendChild(d)}d.innerHTML=html;if(!d.open)d.showModal();return d}
 function dlgClose(){const d=$('#dlg');if(d?.open)d.close()}
 // Bestätigung mit zweitem Faktor → Freigabe (grant) für genau eine Aktion; null = abgebrochen. first: Einrichtungscode erlaubt
-function confirm2(title,first){return new Promise(async res=>{let ch;try{ch=await api('POST','/api/mfa/challenge')}catch(e){alert(e.message);return res(null)}
+// Warum der Browser keinen Passkey geliefert hat (add: beim Anlegen, sonst beim Bestätigen)
+function pkWhy(e,add,names){const n=e?.name;
+if(add&&n==='InvalidStateError')return t('Dort liegt schon ein Passkey für QuietBoard. Für einen zweiten ein anderes Gerät oder einen anderen Speicher wählen.');
+if(add&&(n==='ConstraintError'||n==='NotSupportedError'))return t('Dieses Gerät kann keinen passenden Passkey anlegen. Ein Sicherheitsschlüssel braucht eine PIN.');
+if(n==='SecurityError')return t('Die Adresse dieser Seite passt nicht zum Passkey.');
+if(n&&n!=='NotAllowedError'&&n!=='AbortError')return t('Der Browser meldet: {e}',{e:n});
+return add?t('Nicht angelegt: abgebrochen, Zeit abgelaufen oder PIN fehlt. Du kannst es gleich noch einmal versuchen.'):t('Nicht bestätigt. Hier geht nur ein Passkey, der schon eingerichtet ist: {n}',{n:names.join(', ')})}
+function confirm2(title,first,lead){return new Promise(async res=>{let ch;try{ch=await api('POST','/api/mfa/challenge')}catch(e){alert(e.message);return res(null)}
 const done=g=>{dlgClose();res(g)};
 if(!ch.factors&&!first){dlg(`<h3>${esc(title)}</h3><p>${t('Zum Bestätigen brauchst du einen zweiten Faktor (Passkey oder Authenticator-App). Einrichten unter System → Sicherheit.')}</p><div class="dbt"><button class="bt" data-d="x">${t('Abbrechen')}</button><button class="pb" data-d="go">${t('Zu System → Sicherheit')}</button></div>`).onclick=e=>{const a=e.target.dataset?.d;if(a==='x')done(null);if(a==='go'){done(null);tab='sy';localStorage.setItem('tab',tab);render();scrollTo(0,0)}};return}
 const err=m=>{const x=$('#dlg .msg');if(x){x.textContent=m;x.className='msg e'}};
 const viaCode=!ch.factors;
-let h=`<h3>${esc(title)}</h3>`;
+let h=`<h3>${esc(title)}</h3>${lead?`<p>${lead(viaCode)}</p>`:''}`;
 if(viaCode)h+=`<p>${t('Für den ersten Faktor brauchst du einen Einrichtungscode. Er steht nach dem Anfordern im Server-Log:')}</p><code class="cmd">docker compose logs status | grep "zweiten Faktor" | tail -1</code><div class="dbt"><button class="bt" data-d="req">${t('Code anfordern')}</button></div><label>${t('Einrichtungscode')}<input name="code" autocomplete="one-time-code" autocapitalize="characters" placeholder="ABCD-EFGH"></label>`;
-else{if(ch.passkey)h+=`<div class="dbt"><button class="pb" data-d="pk">${t('Mit Passkey bestätigen')}</button></div>`;else if(!ch.totp)h+=`<p>${t('Passkeys gehen nur über HTTPS.')}</p>`;
+else{if(ch.passkey)h+=`<div class="dbt"><button class="pb" data-d="pk">${t('Mit Passkey bestätigen')}</button></div><p>${t('Eingerichtet: {n}',{n:esc((ch.passkey_names||[]).join(', '))})}</p>`;else if(!ch.totp)h+=`<p>${t('Passkeys gehen nur über HTTPS.')}</p>`;
 if(ch.totp)h+=`<label>${t('Code aus der Authenticator-App')}<input name="totp" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456"></label>`}
 h+=`<div class="msg"></div><div class="dbt"><button class="bt" data-d="x">${t('Abbrechen')}</button>${viaCode||ch.totp?`<button class="pb" data-d="ok">${t('Bestätigen')}</button>`:''}</div>`;
 const d=dlg(h);const inp=d.querySelector('input');if(inp)setTimeout(()=>inp.focus(),50);
@@ -316,7 +323,7 @@ d.oncancel=()=>res(null);
 d.onclick=async e=>{const a=e.target.dataset?.d;if(!a)return;
 if(a==='x')return done(null);
 if(a==='req'){try{await api('POST','/api/mfa/enroll-code');const x=$('#dlg .msg');x.className='msg';x.textContent=t('Code steht jetzt im Server-Log (gültig 15 min).')}catch(er){err(er.message)}return}
-if(a==='pk'){try{send({passkey:await pkGet(ch.passkey)})}catch(er){err(t('Passkey abgebrochen oder nicht verfügbar.'))}return}
+if(a==='pk'){let k;try{k=await pkGet(structuredClone(ch.passkey))}catch(er){return err(pkWhy(er,0,ch.passkey_names||[]))}send({passkey:k});return}
 if(a==='ok'){const v=d.querySelector('input')?.value.trim();if(!v)return err(t('Bitte den Code eingeben.'));send(viaCode?{code:v}:{totp:v})}}})}
 async function loadMfa(){try{MF=await jget('/api/mfa')}catch(e){MF=null}}
 const FK=k=>k==='passkey'?'Passkey':t('Authenticator-App');
@@ -326,11 +333,25 @@ o+=MF.factors.map(f=>`<div class="row"><span>${esc(f.name)}${f.name===FK(f.kind)
 if(TOTPE)o+=`<form class="fm" data-form="totp" style="border-top:1px solid var(--bd)"><span style="font-size:13px;color:var(--tx2)">${t('In der Authenticator-App den QR-Code scannen (oder den Schlüssel eintippen), dann den angezeigten Code eingeben.')}</span><div class="qr">${TOTPE.qr}</div><code class="cmd">${esc(TOTPE.secret.replace(/(.{4})/g,'$1 ').trim())}</code><label>${t('Name')}<input name="name" value="${esc(t('Authenticator-App'))}" maxlength="60"></label><label>${t('Code aus der App')}<input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></label><span style="display:flex;gap:8px"><button class="pb">${t('Einrichten')}</button><button type="button" class="bt" style="margin:0" data-mf="tcancel">${t('Abbrechen')}</button></span></form>`;
 else o+=`<div class="row" style="justify-content:flex-start;flex-wrap:wrap"><button class="pb" data-mf="pk"${window.isSecureContext&&PK_OK()?'':' disabled'}>${t('Passkey hinzufügen')}</button><button class="bt" data-mf="totp">${t('Authenticator-App einrichten')}</button></div>${window.isSecureContext?'':`<div class="row"><span class="m" style="text-align:left">${t('Passkeys gehen nur über HTTPS (z. B. über Cloudflare oder einen Proxy mit Zertifikat).')}</span></div>`}`;
 return o+msg('mf')+'</div>'}
+// Passkey anlegen in zwei Schritten: erst bestätigen (vorhandener Faktor oder Einrichtungscode), dann der neue Passkey.
+// Der zweite Schritt hat einen eigenen Klick (manche Browser verlangen ihn) und lässt sich wiederholen.
+async function pkAdd(first){const ti=t('Passkey hinzufügen');
+const g=await confirm2(ti,first,c=>`<b>${t('Schritt 1 von 2: Bestätigen')}</b><br>${c?'':t('Nimm einen Faktor, den du schon eingerichtet hast. Der neue Passkey kommt im nächsten Schritt.')}`);if(!g)return;
+let o,at;const opt=async x=>{o=await api('POST','/api/mfa/passkey/options',{grant:x});at=Date.now()};
+try{await opt(g)}catch(e){MSG.mf={t:e.message,e:1};render();return}
+const d=dlg(`<h3>${ti}</h3><p><b>${t('Schritt 2 von 2: Neuen Passkey anlegen')}</b><br>${t('Das Gerät bereithalten, auf dem der neue Passkey liegen soll.')}</p><label>${t('Name')}<input name="name" maxlength="60" placeholder="${esc(t('z. B. iPhone, USB-Stick'))}"></label><p>${t('Sicherheitsschlüssel: Er braucht eine PIN. Meldet sich stattdessen dein Passwortmanager, dort „Gerät oder Hardware-Schlüssel verwenden“ wählen.')}</p><div class="msg"></div><div class="dbt"><button class="bt" data-d="x">${t('Abbrechen')}</button><button class="pb" data-d="ok">${t('Passkey anlegen')}</button></div>`);
+const say=(m,e)=>{const x=d.querySelector('.msg');x.textContent=m;x.className=e?'msg e':'msg'};const ok=d.querySelector('[data-d=ok]');
+d.oncancel=null;d.onkeydown=e=>{if(e.key==='Enter'&&e.target.tagName==='INPUT'){e.preventDefault();ok.click()}};setTimeout(()=>d.querySelector('input').focus(),50);
+d.onclick=async e=>{const a=e.target.dataset?.d;if(a==='x')return dlgClose();if(a!=='ok'||ok.disabled)return;
+ok.disabled=true;say(t('Warte auf das Gerät …'));
+try{if(Date.now()-at>12e4)await opt(o.grant);
+let cred;try{cred=await pkCreate(structuredClone(o))}catch(er){say(pkWhy(er,1),1);await opt(o.grant);return}
+try{await api('POST','/api/mfa/passkey',{credential:cred,name:d.querySelector('input').value.trim(),grant:o.grant})}catch(er){say(er.message,1);await opt(o.grant);return}
+dlgClose();MSG.mf={t:t('Passkey eingerichtet.')};await loadMfa();render();setTimeout(()=>{delete MSG.mf;render()},6000)
+}catch(er){say(er.message,1)}finally{ok.disabled=false}}}
 async function mfAct(a){const first=!MF?.factors.length;
 const fin=async(fn,ok)=>{try{await fn();MSG.mf={t:ok}}catch(e){MSG.mf={t:e.message,e:1}}TOTPE=null;await loadMfa();render();setTimeout(()=>{delete MSG.mf;render()},6000)};
-if(a==='pk'){const name=prompt(t('Name für diesen Passkey (z. B. iPhone, MacBook):'),'Passkey');if(name===null)return;
-const g=await confirm2(t('Passkey hinzufügen'),first);if(!g)return;
-fin(async()=>{const o=await api('POST','/api/mfa/passkey/options');let cred;try{cred=await pkCreate(o)}catch(e){throw new Error(t('Passkey abgebrochen oder nicht verfügbar.'))}await api('POST','/api/mfa/passkey',{credential:cred,name,grant:g})},t('Passkey eingerichtet.'));return}
+if(a==='pk')return pkAdd(first);
 if(a==='totp'){const g=await confirm2(t('Authenticator-App einrichten'),first);if(!g)return;try{TOTPE=await api('POST','/api/mfa/totp/begin',{grant:g});render()}catch(e){MSG.mf={t:e.message,e:1};render()}return}
 if(a==='tcancel'){TOTPE=null;render();return}
 if(a.startsWith('del:')){const f=MF.factors.find(x=>'del:'+x.id===a);if(!f||!confirm(t('„{n}“ entfernen?',{n:f.name})))return;const g=await confirm2(t('Faktor entfernen'));if(!g)return;fin(()=>api('POST',`/api/mfa/${f.id}/delete`,{grant:g}),t('Entfernt.'))}}

@@ -72,6 +72,12 @@ QR-Code oder der Passkey:
 docker compose logs status | grep "zweiten Faktor" | tail -1
 ```
 
+**Zweiter Passkey, z. B. ein Sicherheitsschlüssel:** Die App fragt in zwei Schritten. Zuerst bestätigst du mit einem
+Faktor, den es **schon gibt** (der Dialog nennt ihn). Erst danach meldest du das neue Gerät an. Klappt das nicht gleich,
+kannst du es 10 Minuten lang wiederholen. Ein Sicherheitsschlüssel (FIDO2) braucht eine PIN; sie wird mit dem Programm
+des Herstellers oder im Browser festgelegt. Meldet sich stattdessen dein Passwortmanager, wähl dort „Gerät oder
+Hardware-Schlüssel verwenden“.
+
 Weitere Faktoren hinzufügen oder einen entfernen geht nur mit einem vorhandenen. Jede Änderung meldet QuietBoard
 über deine Kanäle. Nach fünf Fehlversuchen ist die Bestätigung für 15 Minuten gesperrt.
 
