@@ -6,6 +6,8 @@ mit Quellcode, Installationspaket, `compose.yaml`, `env.example`, `install.sh`, 
 
 ## Unveröffentlicht
 
+## 0.10.3 – 2026-12-12
+
 ### Verbessert
 - **Passkey hinzufügen in zwei klaren Schritten** (System → Sicherheit): erst mit einem vorhandenen Faktor bestätigen, der
   Dialog nennt ihn beim Namen, dann den neuen anlegen. Vorher stand „Passkey hinzufügen“ über der Bestätigung, und der neue
