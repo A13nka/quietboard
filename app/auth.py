@@ -284,8 +284,9 @@ class Store:
         self._x("UPDATE users SET role=? WHERE id=?", (role, uid))
         return self.get_user(uid)
 
-    def change_password(self, uid: int, old: str, new: str, keep_session: str | None = None) -> None:
-        """Eigenes Passwort ändern. Alle anderen Sitzungen enden (die aktuelle bleibt)."""
+    def change_password(self, uid: int, old: str, new: str, keep_session: str | None = None, revoke_tokens: bool = False) -> int:
+        """Eigenes Passwort ändern. Alle anderen Sitzungen enden (die aktuelle bleibt); auf Wunsch auch alle API-Tokens
+        des Kontos. Rückgabe: Anzahl widerrufener API-Tokens."""
         rows = self._q("SELECT pw_hash FROM users WHERE id=?", (uid,))
         if not isinstance(old, str) or len(old) > MAX_PASSWORD or not rows or not verify_password(old, rows[0]["pw_hash"]):
             raise AuthError("Bisheriges Passwort falsch")
@@ -293,17 +294,26 @@ class Store:
         self._x("UPDATE users SET pw_hash=? WHERE id=?", (hash_password(new), uid))
         keep = _token_hash(keep_session) if keep_session else ""
         self._x("DELETE FROM sessions WHERE user_id=? AND token_hash<>?", (uid, keep))
+        return self.revoke_api_tokens(uid) if revoke_tokens else 0
 
     def check_own_password(self, uid: int, password: str) -> bool:
         """Passwort des Kontos prüfen, ohne anzumelden (z. B. Einrichtungsassistent: gleicher Login für die Motoren)."""
         rows = self._q("SELECT pw_hash FROM users WHERE id=?", (uid,))
         return isinstance(password, str) and len(password) <= MAX_PASSWORD and bool(rows) and verify_password(password, rows[0]["pw_hash"])
 
-    def set_password(self, uid: int, new: str) -> None:
-        """Admin setzt ein Passwort zurück (oder CLI)."""
+    def set_password(self, uid: int, new: str, revoke_tokens: bool = False) -> int:
+        """Admin setzt ein Passwort zurück (oder CLI). Alle Sitzungen enden, auf Wunsch auch alle API-Tokens.
+        Rückgabe: Anzahl widerrufener API-Tokens."""
         check_password_rules(new)
         self._x("UPDATE users SET pw_hash=? WHERE id=?", (hash_password(new), uid))
         self._x("DELETE FROM sessions WHERE user_id=?", (uid,))
+        return self.revoke_api_tokens(uid) if revoke_tokens else 0
+
+    def revoke_api_tokens(self, uid: int) -> int:
+        """Alle API-Tokens eines Kontos widerrufen (z. B. nach einer Passwortänderung wegen Verdacht)."""
+        n = len(self._q("SELECT id FROM api_tokens WHERE user_id=?", (uid,)))
+        self._x("DELETE FROM api_tokens WHERE user_id=?", (uid,))
+        return n
 
     # ------------------------------------------------------------ Anmeldung
     def _count(self, key: str, now: float) -> int:

@@ -491,12 +491,12 @@ _beszel_auth = {"user": "", "token": ""}  # Anmeldung bei Beszel zwischengespeic
 async def fetch_hosts(cli: httpx.AsyncClient) -> list[dict]:
     for attempt in (1, 2):
         if not _beszel_auth["token"] or _beszel_auth["user"] != CREDS.beszel_user:
-            auth = await cli.post(
+            login = await cli.post(
                 f"{BESZEL_URL}/api/collections/users/auth-with-password",
                 json={"identity": CREDS.beszel_user, "password": CREDS.beszel_pass},
             )
-            auth.raise_for_status()
-            _beszel_auth.update(user=CREDS.beszel_user, token=auth.json()["token"])
+            login.raise_for_status()
+            _beszel_auth.update(user=CREDS.beszel_user, token=login.json()["token"])
         r = await cli.get(
             f"{BESZEL_URL}/api/collections/systems/records",
             params={"perPage": 200, "sort": "name"},
@@ -1960,10 +1960,17 @@ async def auth_password(request: Request):
         raise HTTPException(400, "Dieses Konto wird außerhalb von QuietBoard verwaltet")
     b = await _body(request)
     try:
-        await _hashing(STORE.change_password, user["id"], b.get("old", ""), b.get("new", ""), request.cookies.get(SESSION_COOKIE))
+        revoked = await _hashing(
+            STORE.change_password,
+            user["id"],
+            b.get("old", ""),
+            b.get("new", ""),
+            request.cookies.get(SESSION_COOKIE),
+            b.get("revoke_tokens") is True,
+        )
     except auth.AuthError as exc:
         raise HTTPException(400, str(exc)) from None
-    return {"ok": True}
+    return {"ok": True, "tokens_revoked": revoked}
 
 
 @app.get("/api/users")
@@ -2006,17 +2013,19 @@ async def users_update(uid: int, request: Request):
 
 @app.post("/api/users/{uid}/reset-password")
 async def users_reset_password(uid: int, request: Request):
-    """Admin: neues Einmal-Passwort erzeugen (einmal angezeigt), alle Sitzungen des Kontos enden."""
+    """Admin: neues Einmal-Passwort erzeugen (einmal angezeigt), alle Sitzungen des Kontos enden.
+    Body (optional): {"revoke_tokens": true} widerruft zusätzlich alle API-Tokens des Kontos."""
     me = require_admin(request)
     user = STORE.get_user(uid)
     if not user:
         raise HTTPException(404, "Benutzer nicht gefunden")
     if uid == me.get("id"):
         raise HTTPException(400, "Eigenes Passwort unter System → Konto ändern")
+    b = await _body(request)
     pw = secrets.token_urlsafe(12)
-    await _hashing(STORE.set_password, uid, pw)
-    log.info("Passwort von %s zurückgesetzt (durch %s)", user["email"], me.get("email"))
-    return {"password": pw}
+    revoked = await _hashing(STORE.set_password, uid, pw, b.get("revoke_tokens") is True)
+    log.info("Passwort von %s zurückgesetzt (durch %s), API-Tokens widerrufen: %d", user["email"], me.get("email"), revoked)
+    return {"password": pw, "tokens_revoked": revoked}
 
 
 # ---------------------------------------------------------------- Einladungen
@@ -3148,7 +3157,7 @@ async def mfa_confirm(request: Request):
 async def mfa_passkey_options(request: Request):
     """Body: {grant} – vorab bestätigen (so macht es die Oberfläche), sonst grant erst bei POST /api/mfa/passkey."""
     user = request.state.user or {}
-    b = await _body(request) if _has_body(request) else {}
+    b = await _body(request)
     return _mfa_call(
         MFA.register_options,
         _owner(request),
@@ -3172,7 +3181,7 @@ async def mfa_passkey_add(request: Request):
 async def mfa_totp_begin(request: Request):
     """Body: {grant} – vorab bestätigen (so macht es die Oberfläche), sonst grant erst bei POST /api/mfa/totp."""
     user = request.state.user or {}
-    b = await _body(request) if _has_body(request) else {}
+    b = await _body(request)
     return _mfa_call(MFA.totp_begin, _owner(request), user.get("email") or "admin", str(b.get("grant") or ""))
 
 

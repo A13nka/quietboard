@@ -1,6 +1,6 @@
 # Adopting an existing installation
 
-If you already run Healthchecks and Beszel, you can put QuietBoard on top without starting over: checks, history, hosts and agents stay, nothing changes on the hosts. Requirement: the same versions as in QuietBoard's `compose.yaml` (currently Healthchecks **v5.0.3**, Beszel **0.21.2**) – otherwise bring the old installation to these versions first.
+If you already run Healthchecks and Beszel, you can put QuietBoard on top without starting over: checks, history, hosts and agents stay, nothing changes on the hosts. Requirement: the same versions as in QuietBoard's `compose.yaml` (currently Healthchecks **v5.1**, Beszel **0.21.2**) – otherwise bring the old installation to these versions first. Healthchecks v5.0.x works too: Healthchecks upgrades its database on the first start. Going back to the old version is then only possible from the backup.
 
 ## 1. Create `.env`
 

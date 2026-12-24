@@ -36,7 +36,7 @@ services:
   # Healthchecks: Jobs und Pings. Startet über das Skript der App: wartet auf die Einrichtung im Assistenten,
   # danach (und bei jedem weiteren Start sofort) der normale Start von Healthchecks.
   healthchecks:
-    image: healthchecks/healthchecks:v5.0.3
+    image: healthchecks/healthchecks:v5.1
     restart: unless-stopped
     command: ["sh", "-c", "until [ -f /quietboard/start.sh ]; do sleep 2; done; exec sh /quietboard/start.sh"]
     depends_on: [status]                          # das gemeinsame Volume legt die App an
@@ -99,7 +99,7 @@ services:
   # Optional: Cloudflare Tunnel (Profil tunnel)
   cloudflared:
     profiles: [tunnel]
-    image: cloudflare/cloudflared:2026.12.0
+    image: cloudflare/cloudflared:2026.12.2
     restart: unless-stopped
     command: tunnel --no-autoupdate run
     environment:

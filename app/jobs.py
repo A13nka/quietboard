@@ -21,6 +21,7 @@ DEFAULT_CHANNELS = {"kritisch": ["E-Mail"], "normal": ["E-Mail"], "info": []}
 
 _NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,47}")
 _TAGVAL = re.compile(r"[A-Za-z0-9._:,-]{1,80}")
+DESC_MAX = 10_000  # Beschreibung: lieber ablehnen als still kürzen (übernommene Checks haben oft lange Notizen)
 _MIN, _MAX = 60, 365 * 86400
 
 
@@ -173,11 +174,14 @@ def build(d: dict, tz: str, current: dict | None = None, extra_tags: dict | None
                     raise JobError("Job-ID/Datastore: nur Buchstaben, Ziffern, Punkt, Binde- oder Unterstrich")
                 tags[key] = val
 
+    desc = str(d.get("desc") or "")
+    if len(desc) > DESC_MAX:
+        raise JobError("Beschreibung: höchstens 10 000 Zeichen")
     plain = [t for t in _plain_tags((current or {}).get("tags", "")) if t not in tags]
     body: dict = {
         "name": name,
         "tags": " ".join([config.tag_string(tags), *plain]).strip(),
-        "desc": str(d.get("desc") or "")[:500],
+        "desc": desc,
         "grace": _dur(d.get("grace") or "1h", "Darf dauern"),
     }
     if not current:

@@ -70,4 +70,4 @@ A NAS that only runs at night should not raise alerts during the day:
 
 ## Jobs on the Synology
 
-Hyper Backup, Snapshot Replication & co. report through the DSM notifications via webhook (*Control Panel → Notification → Webhooks*) to `http://<server>:8088/api/ingest/notify?token=<INGEST_TOKEN>&source=synology`. Your own scripts report with `hc run <check> -- <command>`.
+Hyper Backup, Snapshot Replication & co. report through the DSM notifications via webhook (*Control Panel → Notification → Webhooks*) to `http://<server>:8088/api/ingest/notify?token=<TOKEN>&source=synology`. Use the NAS's own report token as `<TOKEN>` (`STATUS_INGEST_TOKEN` in `/usr/local/etc/quietboard.conf`), not the shared `INGEST_TOKEN`: that one can be switched off, and the message would no longer arrive. The app's access log shows the token masked. Your own scripts report with `hc run <check> -- <command>`.

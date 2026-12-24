@@ -231,6 +231,31 @@ def test_password_change_ends_other_sessions(anon):
     assert main.STORE.session_user(other) is None
 
 
+def test_password_change_keeps_api_tokens_unless_asked(anon):
+    u, tok = _user()
+    api, _ = main.STORE.create_api_token(u["id"], "Skript")
+    anon.cookies.set(main.SESSION_COOKIE, tok)
+    same = {"Sec-Fetch-Site": "same-origin"}
+    r = anon.post("/api/auth/password", json={"old": "geheim-geheim-1", "new": "neues-passwort-2"}, headers=same)
+    assert r.json()["tokens_revoked"] == 0 and main.STORE.token_user(api) is not None
+    r = anon.post("/api/auth/password", json={"old": "neues-passwort-2", "new": "drittes-passwort-3", "revoke_tokens": True}, headers=same)
+    assert r.status_code == 200 and r.json()["tokens_revoked"] == 1
+    assert main.STORE.token_user(api) is None
+    assert main.STORE.session_user(tok) is not None  # eigene Sitzung bleibt
+
+
+def test_admin_reset_can_revoke_api_tokens(anon):
+    _, admin_tok = _user()
+    other, _ = _user("viewer")
+    api, _ = main.STORE.create_api_token(other["id"], "Skript")
+    anon.cookies.set(main.SESSION_COOKIE, admin_tok)
+    same = {"Sec-Fetch-Site": "same-origin"}
+    r = anon.post(f"/api/users/{other['id']}/reset-password", headers=same)  # ohne Körper: Tokens bleiben
+    assert r.status_code == 200 and r.json()["tokens_revoked"] == 0 and main.STORE.token_user(api) is not None
+    r = anon.post(f"/api/users/{other['id']}/reset-password", json={"revoke_tokens": True}, headers=same)
+    assert r.json()["tokens_revoked"] == 1 and main.STORE.token_user(api) is None
+
+
 def test_push_test_admin_only(anon):
     _, tok = _user("viewer")
     anon.cookies.set(main.SESSION_COOKIE, tok)

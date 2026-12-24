@@ -6,11 +6,25 @@ mit Quellcode, Installationspaket, `compose.yaml`, `env.example`, `install.sh`, 
 
 ## Unveröffentlicht
 
+### Behoben
+- Beschreibung eines Jobs wurde beim Bearbeiten und beim YAML-Import still auf 500 Zeichen gekürzt. Jetzt bleibt sie
+  vollständig; über 10 000 Zeichen gibt es eine Fehlermeldung.
+- Synology (`dsm-report`): Eine Antwort wie „No update available“ galt als verfügbares DSM-Update.
+
+### Verbessert
+- Passwort ändern oder zurücksetzen kann auf Wunsch auch alle API-Tokens des Kontos widerrufen (Häkchen in
+  System → Konto, Rückfrage beim Zurücksetzen durch einen Admin, `tools.cli passwd --revoke-tokens`).
+
 ### Abhängigkeiten
-- `cloudflared` (Profil `tunnel`) 2026.11.1 → 2026.12.0.
+- **Healthchecks v5.0.3 → v5.1:** u. a. Sicherheitskorrekturen (Webhook-Header ohne Zeilenumbrüche, besserer Schutz
+  gegen wiederverwendete TOTP-Codes), Mails mit Anhängen im Ping-Inhalt. Healthchecks hebt seine Datenbank beim ersten
+  Start selbst an (drei Migrationen); zurück auf v5.0.3 geht es danach nur mit einer Sicherung.
+- `cloudflared` (Profil `tunnel`) 2026.11.1 → 2026.12.2: Verbindung zur Cloudflare-Edge nur noch mit TLS 1.3, Tunnel
+  holt beim Start seine Einstellungen vorab (Bootstrap), Go 1.27.5 mit Korrekturen in crypto/tls.
 - Dependabot schlägt jetzt auch Updates für die Images in `compose.yaml` vor (Healthchecks, Beszel, Signal, cloudflared).
 - Signal-Dienst 0.101 → 0.102.
-- FastAPI 0.166.0, Uvicorn 0.56.0, HTTPX 0.29.0.
+- Python im Image 3.13.18 → 3.15.3.
+- FastAPI 0.168.4, Uvicorn 0.58.0, HTTPX 0.29.0, PyYAML 6.0.5, webauthn 3.1.0 (Passkeys: strengere Prüfung, ES384).
 
 ## 0.10.3 – 2026-12-12
 

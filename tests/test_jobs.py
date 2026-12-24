@@ -67,6 +67,15 @@ def test_update_keeps_name_and_foreign_tags():
     assert prio == "info"
 
 
+def test_long_description_is_kept_or_rejected_never_cut():
+    base = {"host": "nas", "job": "sync", "mode": "period", "period": "1d", "grace": "1h"}
+    long = "Notiz " * 300  # 1 800 Zeichen – früher still auf 500 gekürzt
+    body, _ = jobs.build({**base, "desc": long}, "UTC")
+    assert body["desc"] == long
+    with pytest.raises(jobs.JobError, match="10 000"):
+        jobs.build({**base, "desc": "x" * (jobs.DESC_MAX + 1)}, "UTC")
+
+
 def test_to_form_roundtrip():
     c = {
         "name": "docker01/backup",

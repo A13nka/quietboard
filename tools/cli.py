@@ -42,6 +42,7 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--role", choices=auth.ROLES, default="viewer")
     pw = sub.add_parser("passwd", help="Passwort zurücksetzen (neues wird erzeugt, alle Sitzungen enden)")
     pw.add_argument("email")
+    pw.add_argument("--revoke-tokens", action="store_true", help="auch alle API-Tokens des Kontos widerrufen")
     r = sub.add_parser("role", help="Rolle ändern")
     r.add_argument("email")
     r.add_argument("role", choices=auth.ROLES)
@@ -63,8 +64,11 @@ def main(argv: list[str] | None = None) -> int:
         elif args.cmd == "passwd":
             user = _find(store, args.email)
             password = secrets.token_urlsafe(12)
-            store.set_password(user["id"], password)
-            out({"email": user["email"], "password": password}, f"Neues Passwort für {user['email']}: {password}")
+            revoked = store.set_password(user["id"], password, revoke_tokens=args.revoke_tokens)
+            out(
+                {"email": user["email"], "password": password, "tokens_revoked": revoked},
+                f"Neues Passwort für {user['email']}: {password}" + (f" ({revoked} API-Token(s) widerrufen)" if revoked else ""),
+            )
         elif args.cmd == "role":
             user = _find(store, args.email)
             store._x("UPDATE users SET role=? WHERE id=?", (args.role, user["id"]))  # CLI darf auch den letzten Admin ändern

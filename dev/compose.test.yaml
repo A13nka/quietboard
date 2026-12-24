@@ -2,7 +2,7 @@
 # Postfach: http://localhost:${MAILPIT_PORT:-18025} bzw. API /api/v1/messages
 services:
   mailpit:
-    image: axllent/mailpit:v1.33.1
+    image: axllent/mailpit:v1.35.1
     restart: unless-stopped
     ports:
       - "${BIND_ADDR:-127.0.0.1}:${MAILPIT_PORT:-18025}:8025"

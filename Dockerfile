@@ -1,5 +1,5 @@
 # Basis auf Patch-Stand und Digest festgelegt; Dependabot schlägt Aktualisierungen vor (.github/dependabot.yml)
-FROM python:3.13.18-slim@sha256:7249d5587b78209a006dc4a3b5340678f84ea729239193aa559962cd8c1fce50
+FROM python:3.15.3-slim@sha256:614f36057c9e5cc2d5e0f537d9e6986170e27bc010d05aefe969ab3e11da9f5f
 ARG VERSION=dev
 ENV APP_VERSION=$VERSION
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1

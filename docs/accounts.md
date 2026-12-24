@@ -28,7 +28,7 @@ Mailserver bekommt die Person eine Mail mit einem Link und wählt ihr Passwort s
 den Link zum Weitergeben. Der Link gilt einmal und 7 Tage; offene Einladungen stehen in der Liste und lassen sich neu
 senden oder zurückziehen. Alternativ *Oder direkt mit Passwort anlegen*.
 
-Passwörter: mindestens 10 Zeichen, gespeichert mit scrypt. Nach 10 Fehlversuchen von einer Adresse (bzw. 20 für ein Konto insgesamt) ist die Anmeldung für 15 Minuten gesperrt. Wer sein Passwort ändert, wird auf allen anderen Geräten abgemeldet. Sitzungen gelten 30 Tage.
+Passwörter: mindestens 10 Zeichen, gespeichert mit scrypt. Nach 10 Fehlversuchen von einer Adresse ist die Anmeldung von dort für 15 Minuten gesperrt; nach 20 Fehlversuchen auf ein Konto (egal von wo) ist nur noch ein Versuch je 30 Sekunden möglich. Wer sein Passwort ändert, wird auf allen anderen Geräten abgemeldet. API-Tokens gelten weiter, außer man hakt beim Ändern „Auch alle API-Tokens dieses Kontos widerrufen“ an (beim Zurücksetzen durch einen Admin fragt die Oberfläche danach, in der CLI `passwd --revoke-tokens`). Sitzungen gelten 30 Tage.
 
 In Healthchecks und Beszel meldest du dich mit derselben Mail und demselben Passwort an: Beim Anlegen des ersten Kontos richtet die App beide Logins gleich mit ein (sofern `HC_SECRET_KEY` und `BESZEL_ADMIN_PASSWORD` schon in `.env` stehen); sonst geht es später über System → Einrichtung. Den internen Superuser von Beszel (`BESZEL_ADMIN_PASSWORD` in `.env`) braucht nur die App. Bestehende Installationen nutzen weiter `ADMIN_EMAIL`/`ADMIN_PASSWORD` aus `.env`.
 

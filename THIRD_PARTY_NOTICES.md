@@ -46,7 +46,7 @@ SOFTWARE.
 
 
 PyYAML
-6.0.4
+6.0.5
 MIT License
 https://pyyaml.org/
 Copyright (c) 2017-2021 Ingy döt Net
@@ -276,7 +276,7 @@ under the terms of *both* these licenses.
 
 
 fastapi
-0.165.0
+0.168.4
 MIT
 https://github.com/fastapi/fastapi
 The MIT License (MIT)
@@ -364,8 +364,8 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
 httpx
-0.28.1
-BSD License
+0.29.0
+BSD-3-Clause
 https://github.com/encode/httpx
 Copyright © 2019, [Encode OSS Ltd](https://www.encode.io/).
 All rights reserved.
@@ -382,7 +382,7 @@ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND 
 
 
 idna
-3.21
+3.22
 BSD-3-Clause
 https://github.com/kjd/idna
 BSD 3-Clause License
@@ -419,7 +419,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
 opentelemetry-api
-1.45.3
+1.46.2
 Apache-2.0
 https://github.com/open-telemetry/opentelemetry-python/tree/main/opentelemetry-api
                                  Apache License
@@ -1014,7 +1014,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
 starlette
-1.10.0
+1.11.2
 BSD-3-Clause
 https://github.com/Kludex/starlette
 Copyright © 2018, [Encode OSS Ltd](https://www.encode.io/).
@@ -1359,7 +1359,7 @@ PERFORMANCE OF THIS SOFTWARE.
 
 
 uvicorn
-0.54.0
+0.58.0
 BSD-3-Clause
 https://uvicorn.dev/
 Copyright © 2017-present, [Encode OSS Ltd](https://www.encode.io/).
@@ -1392,7 +1392,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
 webauthn
-3.0.1
+3.1.0
 BSD-3-Clause
 https://github.com/duo-labs/py_webauthn
 Copyright (c) 2017-2021 Duo Security, Inc. All rights reserved.

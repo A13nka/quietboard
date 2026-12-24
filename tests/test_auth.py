@@ -156,6 +156,11 @@ def test_cli_add_and_reset(tmp_path, monkeypatch, capsys):
     assert pw1 != pw2
     assert store.login("a@example.org", pw2, "x")["role"] == "admin"
     assert cli.main(["users"]) == 0 and "a@example.org" in capsys.readouterr().out
+    api, _ = store.create_api_token(store.list_users()[0]["id"], "Skript")
+    assert cli.main(["--json", "passwd", "a@example.org"]) == 0
+    assert __import__("json").loads(capsys.readouterr().out)["tokens_revoked"] == 0 and store.token_user(api)
+    assert cli.main(["--json", "passwd", "a@example.org", "--revoke-tokens"]) == 0
+    assert __import__("json").loads(capsys.readouterr().out)["tokens_revoked"] == 1 and store.token_user(api) is None
 
 
 # ------------------------------------------------------------ API-Tokens

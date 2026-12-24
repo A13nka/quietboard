@@ -28,7 +28,7 @@ a mail with a link and chooses their own password; without a mail server QuietBo
 link is valid once and for 7 days; open invitations are listed and can be sent again or withdrawn. Alternatively *Or
 create directly with a password*.
 
-Passwords: at least 10 characters, stored with scrypt. After 10 failed attempts from one address (or 20 for one account in total) sign-in is blocked for 15 minutes. Changing your password signs you out on all other devices. Sessions last 30 days.
+Passwords: at least 10 characters, stored with scrypt. After 10 failed attempts from one address, sign-in from there is blocked for 15 minutes; after 20 failed attempts on one account (from anywhere) only one attempt per 30 seconds is possible. Changing your password signs you out on all other devices. API tokens stay valid unless you tick "Also revoke all API tokens of this account" (when an admin resets a password, the interface asks; on the CLI use `passwd --revoke-tokens`). Sessions last 30 days.
 
 You sign in to Healthchecks and Beszel with the same e-mail and password: when you create the first account, the app sets up both logins right away (as long as `HC_SECRET_KEY` and `BESZEL_ADMIN_PASSWORD` are already in `.env`); otherwise later via System → Setup. Only the app needs Beszel's internal superuser (`BESZEL_ADMIN_PASSWORD` in `.env`). Existing installations keep using `ADMIN_EMAIL`/`ADMIN_PASSWORD` from `.env`.
 

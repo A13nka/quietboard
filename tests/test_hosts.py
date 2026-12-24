@@ -227,3 +227,41 @@ def test_upgrade_installs_version_and_key_only_if_they_match(tmp_path):
     apply()
     assert not (share / "scripts.manifest").exists()
     assert "QB_REMOTE_SCRIPTS=yes" in (tmp_path / "etc" / "hc.conf").read_text()  # Freigabe bleibt
+
+
+# ---------------------------------------------------------------- dsm-report (Synology)
+def _dsm_report(tmp_path, upgrade_out: str, pkgs: str = "[]") -> str:
+    """dsm-report mit nachgestellten synopkg/synoupgrade/curl; gibt den gesendeten Bericht zurück."""
+    bin_ = tmp_path / "bin"
+    bin_.mkdir(exist_ok=True)
+    for name, body in (
+        ("synopkg", f"printf '%s' '{pkgs}'"),
+        ("synoupgrade", f"printf '%s\\n' '{upgrade_out}'"),
+        ("curl", f'while [ $# -gt 0 ]; do [ "$1" = --data-binary ] && printf "%s" "$2" > {tmp_path}/sent; shift; done'),
+    ):
+        (bin_ / name).write_text(f"#!/bin/sh\n{body}\n")
+        (bin_ / name).chmod(0o755)
+    conf = tmp_path / "quietboard.conf"
+    conf.write_text("STATUS_INGEST_URL=http://qb.invalid/api/ingest/updates\nSTATUS_INGEST_TOKEN=t\nSTATUS_HOST=nas\n")
+    env = {
+        "PATH": f"{bin_}:/usr/bin:/bin",
+        "QB_CONF": str(conf),
+        "QB_SYNOPKG": str(bin_ / "synopkg"),
+        "QB_SYNOUPGRADE": str(bin_ / "synoupgrade"),
+    }
+    r = subprocess.run(["sh", str(ROOT / "hosts" / "dsm-report")], env=env, capture_output=True, text=True, timeout=20)
+    assert r.returncode == 0, r.stderr
+    return (tmp_path / "sent").read_text()
+
+
+@pytest.mark.parametrize(
+    "out",
+    ["No update available", "There is no new version available.", "Update is not available", "Your DSM is up-to-date", ""],
+)
+def test_dsm_report_no_update_is_not_reported_as_update(tmp_path, out):
+    assert '"pkg":"DSM"' not in _dsm_report(tmp_path, out)
+
+
+def test_dsm_report_available_update_and_packages(tmp_path):
+    sent = _dsm_report(tmp_path, "DSM 7.3-81180 is available", '[{"id":"HyperBackup","version":"4.1"}]')
+    assert '"pkg":"DSM"' in sent and '"pkg":"HyperBackup"' in sent

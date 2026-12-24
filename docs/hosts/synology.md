@@ -72,4 +72,4 @@ Eine NAS, die nur nachts läuft, soll tagsüber keinen Alarm auslösen:
 
 ## Jobs auf der Synology
 
-Hyper Backup, Snapshot-Replikation & Co. melden über die DSM-Benachrichtigungen per Webhook (*Systemsteuerung → Benachrichtigung → Webhooks*) an `http://<server>:8088/api/ingest/notify?token=<INGEST_TOKEN>&source=synology`. Eigene Skripte melden mit `hc run <check> -- <befehl>`.
+Hyper Backup, Snapshot-Replikation & Co. melden über die DSM-Benachrichtigungen per Webhook (*Systemsteuerung → Benachrichtigung → Webhooks*) an `http://<server>:8088/api/ingest/notify?token=<TOKEN>&source=synology`. Als `<TOKEN>` das eigene Melde-Token des NAS nehmen (`STATUS_INGEST_TOKEN` in `/usr/local/etc/quietboard.conf`), nicht das gemeinsame `INGEST_TOKEN`: das lässt sich abschalten, und dann käme die Meldung nicht mehr an. Im Zugriffslog der App steht das Token geschwärzt. Eigene Skripte melden mit `hc run <check> -- <befehl>`.
