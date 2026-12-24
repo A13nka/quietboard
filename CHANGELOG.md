@@ -6,6 +6,8 @@ mit Quellcode, Installationspaket, `compose.yaml`, `env.example`, `install.sh`, 
 
 ## Unveröffentlicht
 
+## 0.10.4 – 2026-12-24
+
 ### Behoben
 - Beschreibung eines Jobs wurde beim Bearbeiten und beim YAML-Import still auf 500 Zeichen gekürzt. Jetzt bleibt sie
   vollständig; über 10 000 Zeichen gibt es eine Fehlermeldung.
